@@ -158,10 +158,16 @@ const table=(rows=1,cols=1)=>n('table',80,120,{type:'table',title:'Список 
   check('Connection animation paints a separate non-interactive path',await p.locator('#edges .edge-animation').count()===1&&await p.locator('#edges .edge-animation').evaluate(el=>getComputedStyle(el).pointerEvents==='none'));
   await p.emulateMedia({reducedMotion:'reduce'});check('System reduced-motion setting disables diagram animation',await p.locator('#edges .edge-animation').isHidden()&&await p.locator('#nodes [data-node=a]').evaluate(el=>getComputedStyle(el,'::after').display==='none'));await p.emulateMedia({reducedMotion:'no-preference'});
   await reset(doc([n('text',160,130,{title:'Проверьте положение',shape:'trapezoid'})]));await select('text');await p.locator('[data-action=edit-text]').click();
-  const previewText=p.locator('#block-text-preview .node-label');
-  await p.locator('#block-text-vertical').selectOption('top');const previewTop=await previewText.boundingBox();
-  await p.locator('#block-text-vertical').selectOption('bottom');const previewBottom=await previewText.boundingBox();
-  check('Vertical alignment moves the draft text inside the shown contour and text area',previewBottom.y>previewTop.y+15&&await p.locator('#block-text-preview .node-text-area').isVisible()&&await p.locator('#block-text-preview .block-outline').count()===1);
+  const previewY=async()=>{
+   const result=await p.waitForFunction(()=>{
+    const box=document.querySelector('#block-text-preview .node-label')?.getBoundingClientRect();
+    return box?.width>0?{y:box.y}:false;
+   });
+   return (await result.jsonValue()).y;
+  };
+  await p.locator('#block-text-vertical').selectOption('top');const previewTop=await previewY();
+  await p.locator('#block-text-vertical').selectOption('bottom');const previewBottom=await previewY();
+  check('Vertical alignment moves the draft text inside the shown contour and text area',previewBottom>previewTop+15&&await p.locator('#block-text-preview .node-text-area').isVisible()&&await p.locator('#block-text-preview .block-outline').count()===1);
   await p.keyboard.press('Escape');
   await p.locator('#draft-discard').click();
   await reset(doc([table(),n('other',620,130)]));await select('table');
