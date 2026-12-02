@@ -1,0 +1,15 @@
+{
+  "version": "26.8.3",
+  "linux": {
+    "url": "https://download.documentfoundation.org/libreoffice/stable/26.8.3/rpm/x86_64/LibreOffice_26.8.3_Linux_x86-64_rpm.tar.gz",
+    "archiveUrl": "https://downloadarchive.documentfoundation.org/libreoffice/old/26.8.3.1/rpm/x86_64/LibreOffice_26.8.3.1_Linux_x86-64_rpm.tar.gz",
+    "sha256": "432c9da50c588cbf69c9f18d20f7e86497cb2f54e478ee3dbfbd0cb74dfd8993",
+    "executable": "soffice"
+  },
+  "windows": {
+    "url": "https://download.documentfoundation.org/libreoffice/stable/26.8.3/win/x86_64/LibreOffice_26.8.3_Win_x86-64.msi",
+    "archiveUrl": "https://downloadarchive.documentfoundation.org/libreoffice/old/26.8.3.1/win/x86_64/LibreOffice_26.8.3.1_Win_x86-64.msi",
+    "sha256": "0e6918c273eabbdbbd800ee0dacbbf130a14c13c2e4cec861b06dd59e015bf94",
+    "executable": "soffice.exe"
+  }
+}

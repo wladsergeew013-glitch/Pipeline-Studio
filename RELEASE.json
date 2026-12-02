@@ -1,34 +1,9 @@
 {
-  "version": "0.7.21",
-  "baseVersion": "0.7.20",
-  "baseCommit": "74d0018fd23284f669e6e6e112e08bac3e37efea",
+  "baseVersion": "0.7.21",
+  "baseCommit": "b9a2644dd4a8b9f774140491d1cb6bc56f8cb301",
   "schemaVersion": 6,
   "publicRelease": true,
-  "status": "release-ready",
-  "releaseDate": "2026-11-14",
-  "validationDate": "2026-11-14",
-  "report": "docs/REVIEW-0.7.21.md",
-  "repository": "https://github.com/wladsergeew013-glitch/Pipeline-Studio",
-  "validation": {
-    "required": [
-      "model",
-      "http",
-      "browser",
-      "docker",
-      "windows-exe",
-      "ci"
-    ],
-    "reportIsAuthoritative": true,
-    "localFullJsChecks": 1063,
-    "pythonPassed": 74,
-    "pythonSkipped": 1,
-    "packagedReviewChecks": 23,
-    "packagedDesktopChecks": 23,
-    "dockerChecks": 2,
-    "portableTransferChecks": 3,
-    "ci": "github-actions-required-before-merge"
-  },
-  "skippedReasons": [
-    "Private working documents are not part of synthetic release checks"
-  ]
+  "status": "released",
+  "report": "CHANGELOG.md",
+  "repository": "https://github.com/wladsergeew013-glitch/Pipeline-Studio"
 }

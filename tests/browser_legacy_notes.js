@@ -5,12 +5,54 @@ const note=(id,x)=>({id,type:'note',title:'Тестовое примечание
 (async()=>{const browser=await pw.chromium.launch(launchOptions),p=await browser.newPage({viewport:{width:1440,height:940}});p.on('pageerror',e=>errors.push(e.message));try{
  await p.goto(pathToFileURL(path.join(B,'Pipeline-Studio.html')).href);await p.waitForSelector('#home-new');
  const reset=async d=>p.evaluate(async d=>{await Studio.activateDocument(d);Studio.state.selected=new Set([d.pages[0].nodes[0].id]);Studio.render()},d);
- await reset(doc);ok('Legacy note exposes type conversion beside its inspector heading',await p.locator('.node-type-field #node-type').count()===1&&await p.locator('#node-type').inputValue()==='note');
- const before=await p.evaluate(()=>JSON.stringify(Studio.state.project.pages[0]));await p.locator('#node-type').selectOption('comment');ok('Legacy note immediately gains the folded comment outline',await p.locator('[data-node="n1"] .comment-shape').count()===1&&await p.locator('#node-type').inputValue()==='comment');
+ await reset(doc);ok('Legacy note exposes type conversion beside its inspector heading',await p.locator('.node-type-field #node-type').count()===1&&(await p.locator('#node-type strong').innerText()).includes('Примечание'));
+ const before=await p.evaluate(()=>JSON.stringify(Studio.state.project.pages[0]));await p.locator('#node-type').click();await p.locator('#block-function').selectOption('comment');await p.locator('#block-type-apply').click();ok('Legacy note immediately gains the folded comment outline',await p.locator('[data-node="n1"] .comment-shape').count()===1&&await p.locator('#node-type strong').innerText()==='Комментарий');
  ok('Legacy conversion keeps formatting text coordinates materials and connections',await p.evaluate(before=>{const a=JSON.parse(before),b=Studio.state.project.pages[0];a.nodes[0].type='comment';return JSON.stringify(a)===JSON.stringify(b)},before));await p.keyboard.press('Control+z');ok('Undo restores the original note and its original outline',await p.evaluate(before=>JSON.stringify(Studio.state.project.pages[0])===before,before)&&await p.locator('[data-node="n1"] .comment-shape').count()===0);
  await p.evaluate(()=>{Studio.state.selected=new Set(['n1','n2']);Studio.render()});ok('Several legacy notes expose the same bulk type selector',await p.locator('[data-bulk-key=type]').count()===1);await p.locator('[data-bulk-key=type]').selectOption('comment');ok('Bulk conversion gives every selected note a folded outline',await p.locator('.comment-shape').count()===2);await p.keyboard.press('Control+z');ok('One undo restores all bulk-converted notes',await p.evaluate(()=>Studio.state.project.pages[0].nodes.every(n=>n.type==='note')));
  await reset({...doc,pages:[{...doc.pages[0],nodes:[{...doc.pages[0].nodes[0],editLocked:true},doc.pages[0].nodes[1]]}]});ok('Protected legacy note keeps a disabled type control',await p.locator('#node-type').isDisabled());
- const reference=process.env.STUDIO_NOTE_REFERENCE;if(reference&&fs.existsSync(reference)){const original=JSON.parse(fs.readFileSync(reference,'utf8'));for(let i=0;i<original.pages.length;i++){const ids=original.pages[i].nodes.filter(n=>n.type==='note').slice(0,2).map(n=>n.id);if(!ids.length)continue;await p.evaluate(async({d,i})=>{await Studio.activateDocument(d);Studio.state.pageIndex=i;Studio.state.collapsed={};Studio.render()}, {d:original,i});for(const id of ids){await p.evaluate(id=>Studio.focusNode(id),id);const prior=await p.evaluate(()=>JSON.stringify(Studio.state.project.pages[Studio.state.pageIndex]));await p.locator('#node-type').selectOption('comment');ok('Private reference note gains folded shape without losing its data',await p.locator('[data-node="'+id+'"] .comment-shape').count()===1&&await p.evaluate(({prior,id})=>{const a=JSON.parse(prior),b=Studio.state.project.pages[Studio.state.pageIndex];a.nodes.find(n=>n.id===id).type='comment';return JSON.stringify(a)===JSON.stringify(b)},{prior,id}));await p.keyboard.press('Control+z');}}}
+ const reference=process.env.STUDIO_NOTE_REFERENCE;if(reference&&fs.existsSync(reference)){const original=JSON.parse(fs.readFileSync(reference,'utf8'));for(let i=0;i<original.pages.length;i++){const ids=original.pages[i].nodes.filter(n=>n.type==='note').slice(0,2).map(n=>n.id);if(!ids.length)continue;await p.evaluate(async({d,i})=>{await Studio.activateDocument(d);Studio.state.pageIndex=i;Studio.state.collapsed={};Studio.render()}, {d:original,i});for(const id of ids){await p.evaluate(id=>Studio.focusNode(id),id);const prior=await p.evaluate(()=>JSON.stringify(Studio.state.project.pages[Studio.state.pageIndex]));await p.locator('#node-type').click();await p.locator('#block-function').selectOption('comment');await p.locator('#block-type-apply').click();ok('Private reference note gains folded shape without losing its data',await p.locator('[data-node="'+id+'"] .comment-shape').count()===1&&await p.evaluate(({prior,id})=>{const a=JSON.parse(prior),b=Studio.state.project.pages[Studio.state.pageIndex];a.nodes.find(n=>n.id===id).type='comment';return JSON.stringify(a)===JSON.stringify(b)},{prior,id}));await p.keyboard.press('Control+z');}}}
+ await reset(doc);
+ await p.locator('#node-type').click();
+ await p.locator('#block-function').selectOption('decision');
+ await p.getByText('Круг',{exact:true}).click();
+ await p.locator('.modal-overlay').click({position:{x:4,y:4}});
+ ok('Shape dialog ignores clicks on the overlay',await p.getByRole('dialog',{name:'Тип и форма блока'}).isVisible());
+ await p.locator('#block-type-apply').click();
+ ok('Condition can be a true circle with ports on its visible contour',await p.evaluate(()=>{const n=Studio.state.display.nodes.find(n=>n.id==='n1'),p=Studio.Core.endpoint(n,'left');return n.type==='decision'&&n.shape==='circle'&&Math.abs(p.x-(n.x+(n.w-Math.min(n.w,n.h))/2))<.01;})&&await p.locator('[data-node="n1"] .block-outline ellipse').count()===1);
+ for(const [key,title] of [['trapezoid','Трапеция'],['triangle','Треугольник']]){
+  await p.locator('#node-type').click();await p.getByText(title,{exact:true}).click();await p.locator('#block-type-apply').click();
+  ok(title+' is applied independently of the functional type',await p.evaluate(key=>Studio.state.project.pages[0].nodes.some(n=>n.id==='n1'&&n.type==='decision'&&n.shape===key),key));
+ }
+ ok('HTML roundtrip preserves the custom contour',await p.evaluate(async()=>Studio.parseDocumentText(await Studio.buildDocumentHTML(Studio.state.project)).pages[0].nodes.find(n=>n.id==='n1').shape==='triangle'));
+ await p.evaluate(()=>Studio.setTool('block'));
+ await p.locator('#stage').click({position:{x:70,y:70}});
+ ok('New block starts with empty text',await p.locator('#node-title').inputValue()==='');
+ await p.locator('#inspector [data-action="edit-text"]').click();
+ await p.locator('#text-edit').fill('Набросок');
+ await p.locator('#text-edit').selectText();
+ await p.locator('.modal-overlay').click({position:{x:4,y:4}});
+ ok('Click outside keeps the text draft and dialog',await p.locator('#text-edit').inputValue()==='Набросок');
+ await p.keyboard.press('Escape');
+ ok('Escape prompts before closing the editor with changes',await p.locator('#draft-discard').isVisible());
+ await p.locator('#draft-discard').click();
+ ok('Leaving without saving keeps the original block text',await p.locator('#text-edit').count()===0&&await p.locator('#node-title').inputValue()==='');
+ await p.locator('#inspector [data-action="edit-text"]').click();
+ await p.locator('#text-edit').fill('Обработать заявку');
+ await p.locator('#text-edit').selectText();
+ await p.getByRole('button',{name:'Кавычки-ёлочки',exact:true}).click();
+ ok('Quotation button wraps the selection',await p.locator('#text-edit').inputValue()==='«Обработать заявку»');
+ await p.locator('#text-edit').fill('');
+ await p.getByRole('button',{name:'Кавычки-ёлочки',exact:true}).click();
+ await p.keyboard.type('Заявка');
+ ok('Quotation button puts the caret inside an empty pair',await p.locator('#text-edit').inputValue()==='«Заявка»');
+ await p.locator('#text-edit').fill('Обработать заявку');
+ await p.getByRole('button',{name:'Полужирный',exact:true}).click();
+ await p.getByRole('button',{name:'Подчёркнутый',exact:true}).click();
+ await p.locator('#block-text-align').selectOption('left');
+ await p.locator('#block-text-vertical').selectOption('bottom');
+ await p.locator('#block-text-size').fill('23');
+ await p.locator('#text-save').click();
+ ok('Text toolbar applies and stores block formatting',await p.evaluate(()=>{const id=[...Studio.state.selected][0],n=Studio.state.project.pages[0].nodes.find(n=>n.id===id),label=document.querySelector('[data-node="'+id+'"] .node-label');return n.title==='Обработать заявку'&&n.bold&&n.underline&&n.align==='left'&&n.verticalAlign==='bottom'&&n.fontSize===23&&getComputedStyle(label).textAlign==='left'&&getComputedStyle(label.parentElement).justifyContent==='flex-end';}));
  ok('Legacy note UI emits no JavaScript errors',errors.length===0);
  }finally{fs.writeFileSync(path.join(B,'qa/browser-legacy-notes.json'),JSON.stringify({checks,errors},null,2));await browser.close()}console.log('TOTAL',checks.length);
 })().catch(e=>{console.error(e);process.exitCode=1});

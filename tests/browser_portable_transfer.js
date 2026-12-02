@@ -5,10 +5,11 @@ const net = require('node:net');
 const os = require('node:os');
 const assert = require('node:assert/strict');
 const { spawn, execFileSync } = require('node:child_process');
+const { fileURLToPath } = require('node:url');
 const { playwright } = require('./browser_runtime');
 const root = path.resolve(__dirname, '..');
 const version = fs.readFileSync(path.join(root, 'VERSION'), 'utf8').trim();
-const original = process.env.STUDIO_PORTABLE_EXE || path.join(root, 'desktop/dist', `Pipeline-Studio-${version}-x64.exe`);
+const original = process.env.STUDIO_PORTABLE_EXE || path.join(root, 'desktop/dist/windows', `Pipeline-Studio-${version}-x64.exe`);
 const diagnose = process.argv.includes('--diagnose');
 fs.mkdirSync(path.join(root, 'qa'), { recursive: true });
 const fixture = fs.mkdtempSync(path.join(root, 'qa/portable-transfer-'));
@@ -19,6 +20,10 @@ const delivery = path.join(fixture, 'Другой компьютер', 'dist');
 fs.mkdirSync(delivery, { recursive: true });
 const exe = path.join(delivery, path.basename(original));
 fs.copyFileSync(original, exe);
+const samples = path.join(root, 'documents');
+const officeName = fs.readdirSync(samples).find(name => name.startsWith('02 ') && name.endsWith('.docx'));
+const officeFile = path.join(delivery, officeName);
+fs.copyFileSync(path.join(samples, officeName), officeFile);
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 const results = [];
 
@@ -83,7 +88,7 @@ async function runCase(label, lowerDrive = false) {
   let browser, main;
   const result = { label, lowerDrive };
   try {
-    const deadline = Date.now() + 45000;
+    const deadline = Date.now() + 90000;
     while (!fs.existsSync(report)) {
       if (launchError) throw launchError;
       if (child.exitCode !== null) throw new Error('Portable exited before startup: ' + log);
@@ -111,13 +116,17 @@ async function runCase(label, lowerDrive = false) {
       await page.locator('#home-open').evaluate(button => button.click());
       await page.locator('#stage').waitFor({ timeout: 10000 });
       assert.equal(await page.evaluate(() => Studio.document.nativePath), source);
+      assert.equal(await page.evaluate(async () => (await STUDIO_DESKTOP.call('office-viewer-settings')).previewBundled), true);
+      const preview = await page.evaluate(nativePath => STUDIO_DESKTOP.call('preview-office', { nativePath }), officeFile);
+      assert(preview.fileURL, preview.error);
+      assert.equal(fs.readFileSync(fileURLToPath(preview.fileURL)).subarray(0, 5).toString(), '%PDF-');
       await page.evaluate(async () => { Studio.change(() => { Studio.state.project.title += ' исправленный'; }); await Studio.saveDocument(); });
       assert(fs.readFileSync(source, 'utf8').includes('исправленный'));
       await page.evaluate(() => Studio.saveDocument(true));
       assert(fs.existsSync(savedAs));
       assert.equal(await page.evaluate(() => Studio.document.nativePath), savedAs);
       result.openAndSave = true;
-      console.log('PASS Copied portable EXE opens and saves HTML:', label, lowerDrive ? '(lowercase drive)' : '');
+      console.log('PASS Copied portable EXE opens and saves HTML and previews a DOCX:', label, lowerDrive ? '(lowercase drive)' : '');
     }
     await page.close();
     await browser.close();

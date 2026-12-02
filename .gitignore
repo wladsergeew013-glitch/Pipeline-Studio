@@ -47,6 +47,7 @@ Thumbs.db
 
 /update_v*.py
 /desktop/dist/
+/desktop/.office-cache/
 /desktop/ui/
 /Pipeline Studio.exe
 /Pipeline Studio*.exe

@@ -207,7 +207,12 @@ class ReviewServerTests(unittest.TestCase):
         self.assertEqual(reader.call('/media/'+secret['asset']+'?view='+pub)[0],404)
 
     def test_15_session_reports_repository_version(self):
-        self.assertEqual(self.editor.call('/api/session')[1]['version'],(B/'VERSION').read_text().strip())
+        version=(B/'VERSION').read_text().strip()
+        self.assertEqual(self.editor.call('/api/session')[1]['version'],version)
+        code,script,_=self.editor.call('/app.js')
+        self.assertEqual(code,200)
+        self.assertIn(f"const RELEASE='{version}'".encode(),script)
+        self.assertNotIn(b'__STUDIO_RELEASE__',script)
 
     def test_16_import_encoding_dtd_and_aggregate_resource_boundaries(self):
         import importer

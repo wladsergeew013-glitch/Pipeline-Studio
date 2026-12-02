@@ -13,6 +13,7 @@ subprocess.run([sys.executable,str(B/'tests/test_local.py')],cwd=B,check=True)
 subprocess.run([sys.executable,str(B/'tests/test_release_metadata.py')],cwd=B,check=True)
 subprocess.run(['node',str(B/'tests/test_desktop_files.js')],cwd=B,check=True)
 subprocess.run(['node',str(B/'tests/test_editor_origin.js')],cwd=B,check=True)
+subprocess.run(['node',str(B/'tests/test_office_viewer.js')],cwd=B,check=True)
 if '--browser' in sys.argv:
     subprocess.run(['node',str(B/'tests/browser_review_0721.js')],cwd=B,check=True,env={**os.environ,'PYTHON':sys.executable})
     subprocess.run(['node',str(B/'tests/browser_reliability_server.js')],cwd=B,check=True,env={**os.environ,'PYTHON':sys.executable})
@@ -41,5 +42,6 @@ if '--materials' in sys.argv:
 if '--desktop' in sys.argv:
     subprocess.run(['node',str(B/'tests/browser_review_desktop.js')],cwd=B,check=True)
     subprocess.run(['node',str(B/'tests/browser_desktop.js')],cwd=B,check=True)
-    subprocess.run(['node',str(B/'tests/browser_portable_transfer.js')],cwd=B,check=True)
+    if sys.platform == 'win32':
+        subprocess.run(['node',str(B/'tests/browser_portable_transfer.js')],cwd=B,check=True)
 print('All requested checks passed.')

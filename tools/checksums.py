@@ -23,7 +23,8 @@ def main():
     rows=entries(ROOT)
     if args.write:
         names={name for _,name in rows}
-        for pattern in ('tests/*.py','tests/*.js','tools/*.py','tools/*.js','docs/*.md'):
+        for pattern in ('AGENTS.md','skills/*/SKILL.md','app/*.py','tests/*.py','tests/*.js','tools/*.py','tools/*.js','tools/build-linux.sh','tools/build-windows.bat',
+                        'docs/*.md','desktop/*.cjs','desktop/packaging/*.cjs','desktop/packaging/*.json','desktop/platform/*','desktop/icon.png'):
             names.update(p.relative_to(ROOT).as_posix() for p in ROOT.glob(pattern) if p.is_file())
         content=''.join(hashlib.sha256((ROOT/name).read_bytes()).hexdigest()+'  '+name+'\n' for name in sorted(names))
         (ROOT/'SHA256SUMS.txt').write_text(content,encoding='utf8',newline='\n')

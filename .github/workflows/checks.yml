@@ -16,7 +16,7 @@ jobs:
       - run: npm install --no-save --package-lock=false playwright
       - run: npx playwright install --with-deps chromium
       - run: python tests/run_checks.py --browser
-  desktop:
+  desktop-windows:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -28,20 +28,47 @@ jobs:
           node-version: '24'
           cache: npm
           cache-dependency-path: desktop/package-lock.json
-      - run: python -m pip install Pillow
       - run: npm install --no-save --package-lock=false playwright
-      - run: npm ci --prefix desktop
-      - run: python build_portable.py
-      - run: python desktop/prepare.py
-      - run: npm run build --prefix desktop
+      - run: tools\build-windows.bat
+        shell: cmd
       - run: node tests/test_desktop_files.js
       - run: node tests/test_editor_origin.js
       - run: node tests/test_native_open_order.js
+      - run: node tests/test_office_viewer.js
       - run: node tests/browser_review_desktop.js
       - run: node tests/browser_desktop.js
       - run: node tests/browser_portable_transfer.js
       - uses: actions/upload-artifact@v4
         with:
           name: Pipeline-Studio-Windows-x64
-          path: desktop/dist/Pipeline-Studio-*-x64.exe
+          path: desktop/dist/windows/Pipeline-Studio-*-x64.exe
+          if-no-files-found: error
+  desktop-linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+      - run: sudo apt-get update && sudo apt-get install -y rpm2cpio cpio
+      - run: tools/build-linux.sh
+      - run: npm install --no-save --package-lock=false playwright
+      - run: npx playwright install --with-deps chromium
+      - name: Test the extracted Linux portable
+        run: |
+          mkdir -p "$RUNNER_TEMP/pipeline-studio"
+          tar -xzf desktop/dist/linux/Pipeline-Studio-*-linux-x64.tar.gz -C "$RUNNER_TEMP/pipeline-studio"
+          export STUDIO_DESKTOP_EXE
+          STUDIO_DESKTOP_EXE=$(find "$RUNNER_TEMP/pipeline-studio" -type f -name start.sh -print -quit)
+          test -x "$STUDIO_DESKTOP_EXE"
+          xvfb-run -a bash -c 'node tests/browser_review_desktop.js && node tests/browser_desktop.js'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Pipeline-Studio-Linux-x64
+          path: desktop/dist/linux/Pipeline-Studio-*-linux-x64.tar.gz
           if-no-files-found: error

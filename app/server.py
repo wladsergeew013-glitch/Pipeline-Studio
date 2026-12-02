@@ -9,6 +9,7 @@ from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import urlparse, parse_qs, quote
 from importer import import_drawio
+from release import read_version, render_editor_script
 
 BASE=Path(__file__).resolve().parent
 DATA=Path(os.environ.get('STUDIO_DATA', str(BASE/'data'))).resolve()
@@ -18,7 +19,7 @@ PUB=DATA/'publications';PUB.mkdir(exist_ok=True)
 LOCK=threading.RLock(); SESSIONS={}
 PASSWORD=os.environ.get('STUDIO_PASSWORD',''); READER=os.environ.get('STUDIO_READER_PASSWORD','')
 MAX_UPLOAD=512*1024*1024
-VERSION=(BASE.parent/'VERSION').read_text('utf8').strip()
+VERSION=read_version()
 STATE_KEYS={'project.json':'project','materials.json':'materials','project.previous.json':'previous'}
 
 def load(path,default=None):
@@ -75,12 +76,16 @@ def check_presentation(obj):
     for pg in obj.get('pages',[]):
         for n in pg.get('nodes',[]):
             number(n,'fontSize',1,1000,True)
+            if 'decisionLabelStyle' in n and n['decisionLabelStyle'] not in ('text','emoji'):raise ValueError('Некорректный вид подписи выходов условия')
             if n.get('table'):
                 t=n['table']
                 if 'wordWrap' in t and t['wordWrap'] not in ('words','hyphenate'):raise ValueError('Некорректный перенос слов')
                 for row in t.get('cells',[]):
                     for cell in row:
                         if cell:number(cell,'fontSize',1,1000)
+        for edge in pg.get('edges',[]):
+            if 'labelDisplay' in edge and edge['labelDisplay'] not in ('text','check','cross'):raise ValueError('Некорректный вид подписи связи')
+            if 'decisionResult' in edge and edge['decisionResult'] not in ('yes','no','custom'):raise ValueError('Некорректный результат условия')
         for item in pg.get('edges',[])+pg.get('buses',[])+pg.get('drawings',[]):
             number(item,'width',0,1000);number(item,'fontSize',1,1000)
 
@@ -205,7 +210,7 @@ def merge_materials(current,incoming,deleted=()):
     return list(current.values())
 
 class Handler(BaseHTTPRequestHandler):
-    server_version='PipelineStudio/0.7'
+    server_version=f'PipelineStudio/{VERSION}'
     def log_message(self,fmt,*args): print('%s %s'%(self.log_date_time_string(),fmt%args))
     def session_token(self):
         cookie=dict(s.strip().split('=',1) for s in self.headers.get('Cookie','').split(';') if '=' in s)
@@ -304,6 +309,11 @@ class Handler(BaseHTTPRequestHandler):
         if path=='/':path='/index.html'
         static=(BASE/'static'/path.lstrip('/')).resolve()
         if not static.is_relative_to((BASE/'static').resolve()):return self.json({'error':'Недопустимый путь'},403)
+        if static==BASE/'static'/'app.js':
+            script=render_editor_script(static.read_text('utf-8'),VERSION).encode('utf-8')
+            self.send_response(200);self.send_header('Content-Type','text/javascript; charset=utf-8');self.send_header('Content-Length',str(len(script)));self.send_header('X-Content-Type-Options','nosniff');self.send_header('Cache-Control','private, no-cache');self.end_headers()
+            if self.command!='HEAD':self.wfile.write(script)
+            return
         self.file(static,mimetypes.guess_type(str(static))[0] or 'application/octet-stream')
     def file(self,path,mime,name=None,download=False,material=False):
         try:mime,base_mime=checked_mime(mime)

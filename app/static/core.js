@@ -284,7 +284,7 @@ function display(page,collapsed=new Set(),compact=true,folded=new Set()){
  // Legacy containers remain a compatibility option. Node-driven collapse is the default.
  if(page.collapseMode==='groups'||!page.collapseMode&&(page.groups||[]).length&&!page.nodes.some(n=>n.collapsible))return old.display(page,collapsed,compact,folded);
  const state=collapseState(page,collapsed),map=new Map(),nodes=[];
- for(const n of page.nodes){if(state.hidden.has(n.id)){map.set(n.id,state.owner.get(n.id));continue;}const v=effective(n);if(n.table){v.h=folded.has(n.id)?74:tableMetrics(v).total;v.tableFolded=folded.has(n.id);}v.hiddenCount=[...state.hidden].filter(id=>state.owner.get(id)===n.id).length;nodes.push(v);map.set(n.id,n.id);}
+ for(const n of page.nodes){if(state.hidden.has(n.id)){map.set(n.id,state.owner.get(n.id));continue;}const v=effective(n);if(n.table){v.h=folded.has(n.id)?74:(v._tableClassView?C.tableMetrics(v):tableMetrics(v)).total;v.tableFolded=folded.has(n.id);}v.hiddenCount=[...state.hidden].filter(id=>state.owner.get(id)===n.id).length;nodes.push(v);map.set(n.id,n.id);}
  if(compact){
   // Close vacant horizontal bands without changing column order or saved coordinates.
   const list=nodes.filter(n=>!n.anchorId).map(n=>[n.y,n.y+n.h]).sort((a,b)=>a[0]-b[0]),bands=[];
@@ -297,7 +297,7 @@ function display(page,collapsed=new Set(),compact=true,folded=new Set()){
   // Hidden nodes cannot invent visible arrows along a collapsed chain.
   if(state.hidden.has(e.source)&&state.hidden.has(e.target))continue;
   const proxy=source!==e.source||target!==e.target;
-  const key=proxy?[source,target,e.arrow!==false,e.dashed===true].join('|'):'edge:'+e.id;
+  const key=proxy?[source,target,e.arrow!==false,e.dashed===true,C.edgeCaptionKey(e,page.nodes.find(n=>n.id===e.source))].join('|'):'edge:'+e.id;
   if(edgeMap.has(key)){const x=edgeMap.get(key);x.count++;x.originalIds.push(e.id);continue;}
   const v={...e,source,target,sourcePort:source===e.source?e.sourcePort:'right',targetPort:target===e.target?e.targetPort:'left',proxy,count:1,originalIds:[e.id]};
   edges.push(v);edgeMap.set(key,v);
@@ -518,7 +518,7 @@ function display(pg,collapsed=new Set(),compact=true,folded=new Set(),options={}
   if(sh&&state.roots.includes(e.target)&&state.sets.get(e.target)?.has(e.source))continue;
   const proxy=sh||th,rowOwner=sh&&rowState?.owners.get(e.source),rowNode=rowOwner?.row&&pg.nodes.find(n=>n.id===source),rowPort=rowNode&&C.ports(rowNode).find(p=>p.rowId===rowOwner.row&&p.side==='right');
    const sourcePort=sh?(rowPort?.id||'right'):e.sourcePort,targetPort=th?'left':e.targetPort;
-   const key=proxy?JSON.stringify([source,target,sourcePort||'right',targetPort||'left',e.arrowStart===true,e.arrow!==false,e.dashed===true,e.flow===false]):'edge:'+e.id;
+   const key=proxy?JSON.stringify([source,target,sourcePort||'right',targetPort||'left',e.arrowStart===true,e.arrow!==false,e.dashed===true,e.flow===false,C.edgeCaptionKey(e,pg.nodes.find(n=>n.id===e.source))]):'edge:'+e.id;
    if(dedupe.has(key)){const out=dedupe.get(key);out.count++;out.originalIds.push(e.id);continue;}
    const out={...e,source,target,sourcePort,targetPort,proxy,count:1,originalIds:[e.id]};
    if(proxy){delete out.waypoints;delete out.points;delete out.bus;}edges.push(out);dedupe.set(key,out);
@@ -601,19 +601,61 @@ function tableMetrics(n){
  const dataBottom=m.header+m.heights.reduce((a,b)=>a+b,0),footer=(n.materials||[]).length?40:0;
  return {...m,dataBottom,footer,total:dataBottom+footer+3};
 }
+const nodeOutlines=Object.freeze({
+ rectangle:[[0,0],[1,0],[1,1],[0,1]],
+ rounded:'rounded',
+ circle:'circle',
+ oval:'oval',
+ diamond:[[.5,0],[1,.5],[.5,1],[0,.5]],
+ trapezoid:[[.22,0],[.78,0],[1,1],[0,1]],
+ triangle:[[.5,0],[1,1],[0,1]],
+ hexagon:[[.22,0],[.78,0],[1,.5],[.78,1],[.22,1],[0,.5]],
+ parallelogram:[[.22,0],[1,0],[.78,1],[0,1]]
+});
+function nodeOutline(n){return !n.table&&Object.hasOwn(nodeOutlines,n.shape)?nodeOutlines[n.shape]:null;}
+function shapePort(n,p,outline){
+ const horizontal=p.side==='left'||p.side==='right',along=horizontal?'y':'x',across=horizontal?'x':'y';
+ const low=p.side==='left'||p.side==='top';
+ if(outline==='circle'||outline==='oval'){
+  const radius=Math.min(n.w,n.h)/2;
+  const a=outline==='circle'?radius/(horizontal?n.h:n.w):.5;
+  const b=outline==='circle'?radius/(horizontal?n.w:n.h):.5;
+  if(!(a>0&&b>0))return;
+  const position=2*p[along]-1;
+  p[along]=.5+position*a;
+  p[across]=.5+(low?-1:1)*b*Math.sqrt(Math.max(0,1-position**2));
+  return;
+ }
+ if(!Array.isArray(outline))return;
+ const u=horizontal?1:0,v=1-u,t=p[along],hits=[];
+ for(const [i,a] of outline.entries()){
+  const b=outline[(i+1)%outline.length];
+  if(t<Math.min(a[u],b[u])||t>Math.max(a[u],b[u]))continue;
+  if(a[u]===b[u])hits.push(a[v],b[v]);
+  else hits.push(a[v]+(b[v]-a[v])*(t-a[u])/(b[u]-a[u]));
+ }
+ if(hits.length)p[across]=low?Math.min(...hits):Math.max(...hits);
+}
 function ports(n){
  if(n._resizePorts)return n._resizePorts;
  const ps=prev.ports(n).map(p=>({...p}));
  if(n.table){const m=tableMetrics(n),height=n.h||m.total;
   for(const p of ps){
-   if(p.rowId){const i=n.table.rowIds?.indexOf(p.rowId);p.y=i>=0?m.centers[i]/height:.5;p.x=p.side==='left'?0:1;}
+   if(p.rowId){
+    const i=n.table.rowIds?.indexOf(p.rowId)??-1;
+    // Keep links from filtered rows attached at the class selector.
+    p.y=(i<0?height/2:n._tableClassView&&!m.heights[i]?m.header-17:m.centers[i])/height;
+    p.x=p.side==='left'?0:1;
+   }
    else if(['left','right'].includes(p.side)&&!p.customPosition){
     // Imported legacy body aliases and the visible '+' use exactly one anchor.
     p.x=p.side==='left'?0:1;p.y=(n.tableBodyPosition==='header'?m.header/2:(n.tableFolded?37:m.dataBottom/2))/height;
    }
   }
  }
- if(n.type==='decision')for(const p of ps){
+ const outline=nodeOutline(n);
+ if(outline)for(const p of ps)shapePort(n,p,outline);
+ else if(n.type==='decision')for(const p of ps){
   if(p.side==='left')p.x=Math.abs(2*p.y-1)/2;
   if(p.side==='right')p.x=1-Math.abs(2*p.y-1)/2;
   if(p.side==='top')p.y=Math.abs(2*p.x-1)/2;
@@ -626,7 +668,7 @@ function endpoint(n,id,fallback='right'){const p=port(n,id,fallback);return {x:n
 function samePort(n,a,b,fallback='right'){const p=port(n,a,fallback),q=port(n,b,fallback);return p.side===q.side&&Math.abs(p.x-q.x)+Math.abs(p.y-q.y)<.005;}
 function visiblePorts(n,edges=[]){
  let ps=ports(n),cfg=n.portConfig||(n.table?{body:['left'],rows:['right']}:{body:['left','right','top','bottom']});
- ps=ps.filter(p=>p.rowId?!!n.table&&!n.tableFolded&&(n.table.rowIds||[]).includes(p.rowId)&&(cfg.rows||[]).includes(p.side):(cfg.body||[]).includes(p.side)&&(!n.table||p.id===p.side));
+ ps=ps.filter(p=>p.rowId?!!n.table&&!n.tableFolded&&(n.table.rowIds||[]).includes(p.rowId)&&(!n._tableClassView||n._tableClassView.rowIds.has(p.rowId))&&(cfg.rows||[]).includes(p.side):(cfg.body||[]).includes(p.side)&&(!n.table||p.id===p.side));
  const result=[];for(const p of ps){if(result.some(q=>samePort(n,q.id,p.id)))continue;
   p.occupied=edges.some(e=>e.source===n.id&&samePort(n,e.sourcePort,p.id,'right')||e.target===n.id&&samePort(n,e.targetPort,p.id,'left'));result.push(p);
  }return result;
@@ -810,7 +852,7 @@ function bundleRoutes(d){
 function normalizeV5(p){prev.normalizeV4(p);p.schemaVersion=5;
  for(const pg of p.pages){for(const n of pg.nodes){if(n.table)n.h=tableMetrics(n).total;}cleanBuses(pg);for(const b of pg.buses||[])upgradeBus(pg,b);}return p;
 }
-Object.assign(C,{tableMetrics,ports,port,endpoint,visiblePorts,samePort,components,display,dragPlan,moveRouteObjects,pathData,roundedPath,edgePath,moveEdgeSegment,combineEdges,joinBus,cleanBuses,bundleRoutes,normalizeV5});
+Object.assign(C,{nodeOutlines,nodeOutline,tableMetrics,ports,port,endpoint,visiblePorts,samePort,components,display,dragPlan,moveRouteObjects,pathData,roundedPath,edgePath,moveEdgeSegment,combineEdges,joinBus,cleanBuses,bundleRoutes,normalizeV5});
 })(globalThis);
 
 /* 0.6 — optional bus symmetry, stable cell addresses and content-driven row sizing.
@@ -823,10 +865,36 @@ const C=root.Core,prev={...C};
 const finite=(v,d=0)=>Number.isFinite(Number(v))?Number(v):d;
 const center=(n,axis='y')=>n[axis]+n[axis==='y'?'h':'w']/2;
 function cellMaterialIds(cell){return [...new Set([cell?.material,...(cell?.materials||[])].filter(id=>typeof id==='string'&&id))];}
+function tableTracks(t,axis='row'){
+ const column=axis==='col';
+ return {ids:column?t.colIds:t.rowIds,headerKey:column?'headerCols':'headerRows',classKey:column?'colClasses':'rowClasses'};
+}
+function tableHeaderIds(t,axis='row'){
+ const value=t[tableTracks(t,axis).headerKey];
+ return new Set(Array.isArray(value)?value:[]);
+}
+function setTableHeaders(t,ids,header,axis='row'){
+ const tracks=tableTracks(t,axis),headers=tableHeaderIds(t,axis);
+ for(const id of ids)if(header)headers.add(id);else headers.delete(id);
+ t[tracks.headerKey]=tracks.ids.filter(id=>headers.has(id));
+ if(header)setTableRowClass(t,ids,'',axis);
+}
 function initTable(n){prev.initTable(n);if(!n.table)return;const t=n.table;
  t.colIds=Array.from({length:t.cells[0]?.length||1},(_,i)=>t.colIds?.[i]||C.uid('col'));
  if(new Set(t.colIds).size!==t.colIds.length)throw Error('Повторяются идентификаторы столбцов');
  if(t.autoSize===undefined)t.autoSize=t.heights.every(h=>!h);
+ if(t.headerRows===undefined&&t.cells[0]?.map(cell=>cell?.text).join('|')==='Этап|Результат|Комментарий')t.headerRows=[t.rowIds[0]];
+ if(t.classAxis!=='col')delete t.classAxis;
+ for(const axis of ['row','col']){
+  const {ids,headerKey,classKey}=tableTracks(t,axis),headers=tableHeaderIds(t,axis),classes=t[classKey];
+  if(t[headerKey]!==undefined)t[headerKey]=ids.filter(id=>headers.has(id));
+  if(!classes)continue;
+  const entries=ids.flatMap(id=>{
+   const name=!headers.has(id)&&Object.hasOwn(classes,id)&&typeof classes[id]==='string'?classes[id].trim().slice(0,80):'';
+   return name?[[id,name]]:[];
+  });
+  if(entries.length)t[classKey]=Object.fromEntries(entries);else delete t[classKey];
+ }
 }
 function tableAxis(t,axis,index,remove=false){const out=prev.tableAxis(t,axis,index,remove),ids=[...(t.colIds||Array.from({length:t.cells[0].length},()=>C.uid('col')))];
  if(axis==='col')ids.splice(index,remove?1:0,...(remove?[]:[C.uid('col')]));out.colIds=ids;return out;}
@@ -837,19 +905,87 @@ function splitTable(t,r,c){
  if(original)out.cells[r][c]={...C.clone(original),rowspan:1,colspan:1};
  return out;
 }
+function tableClassState(t,preference){
+ if(!t)return null;
+ const axis=t.classAxis||'row',{ids,classKey}=tableTracks(t,axis),classes=t[classKey];
+ if(!classes)return null;
+ const groups=new Map(),headers=tableHeaderIds(t,axis),headerTracks=[];
+ ids.forEach((id,r)=>{
+  if(headers.has(id)){headerTracks.push(r);return;}
+  const name=Object.hasOwn(classes,id)?classes[id]:'';
+  if(!groups.has(name))groups.set(name,[]);
+  groups.get(name).push(r);
+ });
+ if(![...groups.keys()].some(Boolean))return null;
+ const counts=new Map([...groups].map(([name,rows])=>[name,rows.length]));
+ const pref=(preference?.axis||'row')===axis?preference:null;
+ const selected=new Set((pref?.selected??[...groups.keys()]).filter(name=>groups.has(name))),collapsed=!!pref?.collapsed;
+ const sections=collapsed?[]:[...groups].filter(([name])=>selected.has(name)).map(([name,rows])=>({name,rows}));
+ const visible=collapsed?[]:[...headerTracks,...sections.flatMap(section=>section.rows)];
+ const rows=new Set(axis==='row'?visible:visible.length?t.cells.keys():[]);
+ return {axis,counts,selected,collapsed,sections,headerTracks,rows,rowIds:new Set([...rows].map(r=>t.rowIds[r])),cols:axis==='col'?visible:null};
+}
+function setTableRowClass(table,rowIds,name,axis='row'){
+ const {ids,classKey}=tableTracks(table,axis),headers=tableHeaderIds(table,axis),classes=new Map(Object.entries(table[classKey]||{}));
+ const valid=new Set(ids);
+ name=name.trim().slice(0,80);
+ for(const id of rowIds)if(name&&valid.has(id)&&!headers.has(id))classes.set(id,name);else classes.delete(id);
+ if(classes.size)table[classKey]=Object.fromEntries(classes);else delete table[classKey];
+}
+function tableRowSections(t,view){
+ if(view?.collapsed)return [];
+ if(view?.axis!=='row')return [{rows:[...t.cells.keys()]}];
+ return view.headerTracks.length?[{header:true,rows:view.headerTracks},...view.sections]:view.sections;
+}
+function tableColumnSections(t,view){
+ if(view?.collapsed)return [];
+ if(view?.axis!=='col')return [{rows:[...t.widths.keys()]}];
+ return view.headerTracks.length?[{header:true,rows:view.headerTracks},...view.sections]:view.sections;
+}
+function projectTableWidth(n){
+ const cols=n._tableClassView?.cols,full=n._fullTableWidth||n.w;
+ if(!cols?.length)return {...n,w:full,_fullTableWidth:full};
+ const widths=n.table.widths,total=widths.reduce((a,b)=>a+b,0);
+ return {...n,_fullTableWidth:full,w:cols.reduce((sum,c)=>sum+widths[c],0)*full/total};
+}
 function tableMetrics(n){
- const t=n.table;if(!t)return prev.tableMetrics(n);const cols=t.cells[0]?.length||1,widths=Array.from({length:cols},(_,i)=>Math.max(32,finite(t.widths?.[i],150))),sum=widths.reduce((a,b)=>a+b,0),scale=Math.max(1,(n.w||sum)-3)/sum,font=n.fontSize||13;
- const auto=r=>t.autoSize===true||!t.heights?.[r],heights=t.cells.map((_,r)=>auto(r)?36:Math.max(24,t.heights[r]));
- const need=(cell,c)=>{const width=widths.slice(c,c+(cell.colspan||1)).reduce((a,b)=>a+b,0)*scale-1;
+ const t=n.table;if(!t)return prev.tableMetrics(n);const cols=t.cells[0]?.length||1,widths=Array.from({length:cols},(_,i)=>Math.max(32,finite(t.widths?.[i],150))),sum=widths.reduce((a,b)=>a+b,0),scale=Math.max(1,(n._fullTableWidth||n.w||sum)-3)/sum,font=n.fontSize||13;
+ const view=n._tableClassView,visible=r=>!view||view.rows.has(r);
+ const projected=view?.cols&&new Set(view.cols);
+ const columnGroup=new Map(tableColumnSections(t,view).flatMap(section=>section.rows.map(c=>[c,section])));
+ const auto=r=>visible(r)&&(t.autoSize===true||!t.heights?.[r]),heights=t.cells.map((_,r)=>visible(r)?auto(r)?36:Math.max(24,t.heights[r]):0);
+ const need=(cell,c)=>{const parts=new Map();
+  for(let i=c;i<c+(cell.colspan||1);i++){
+   const section=columnGroup.get(i);
+   if(section)parts.set(section,(parts.get(section)||0)+widths[i]);
+  }
+  const width=Math.min(...parts.values())*scale-1;
   if(C.measureCell){const h=C.measureCell(n,cell,width);if(Number.isFinite(h)&&h>0)return Math.ceil(h+2);}
   const chars=Math.max(2,Math.floor((width-18)/(font*.54))),lines=String(cell.text||'').split('\n').reduce((s,v)=>s+Math.max(1,Math.ceil(v.length/chars)),0);
   return Math.ceil(lines*font*1.35+18+cellMaterialIds(cell).length*36);
  };
- t.cells.forEach((row,r)=>row.forEach((cell,c)=>{if(cell&&(cell.rowspan||1)===1&&auto(r))heights[r]=Math.max(heights[r],need(cell,c));}));
- t.cells.forEach((row,r)=>row.forEach((cell,c)=>{if(!cell||(cell.rowspan||1)<=1)return;const end=Math.min(heights.length,r+cell.rowspan),have=heights.slice(r,end).reduce((a,b)=>a+b,0),rows=[];for(let i=r;i<end;i++)if(auto(i))rows.push(i);const extra=need(cell,c)-have;if(extra>0&&rows.length)for(const i of rows)heights[i]+=Math.ceil(extra/rows.length);}));
- const header=38,centers=[];let y=header;for(const h of heights){centers.push(y+h/2);y+=h;}const footer=(n.materials||[]).length?(C.measureSources?C.measureSources(n):40):0;
+ const visibleCell=(cell,c)=>!projected||widths.slice(c,c+(cell.colspan||1)).some((_,i)=>projected.has(c+i));
+ t.cells.forEach((row,r)=>row.forEach((cell,c)=>{if(cell&&(cell.rowspan||1)===1&&auto(r)&&visibleCell(cell,c))heights[r]=Math.max(heights[r],need(cell,c));}));
+ const sections=tableRowSections(t,view),sectionByRow=new Map(sections.flatMap(section=>section.rows.map(r=>[r,section])));
+ t.cells.forEach((row,r)=>row.forEach((cell,c)=>{
+  if(!cell||(cell.rowspan||1)<=1||!visibleCell(cell,c))return;
+  const spans=new Map();
+  for(let i=r;i<Math.min(heights.length,r+cell.rowspan);i++){
+   const section=sectionByRow.get(i);if(!section)continue;
+   if(!spans.has(section))spans.set(section,[]);
+   spans.get(section).push(i);
+  }
+  for(const rows of spans.values()){
+   const flexible=rows.filter(auto);if(!flexible.length)continue;
+   const extra=need(cell,c)-rows.reduce((sum,i)=>sum+heights[i],0);
+   if(extra>0)for(const i of flexible)heights[i]+=Math.ceil(extra/flexible.length);
+  }
+ }));
+ const header=view?72:38,groupHeader=view?.sections.length>1?26:0,centers=Array(heights.length).fill(header-18.5);let y=header+(view?.axis==='col'?groupHeader:0);
+ for(const section of sections){if(view?.axis==='row'&&!section.header)y+=groupHeader;for(const r of section.rows){centers[r]=y+heights[r]/2;y+=heights[r];}}
+ const footer=(n.materials||[]).length?(C.measureSources?C.measureSources(n):40):0;
  // Centers use the outer node origin: 1 px node border + half collapsed table border.
- return {widths,heights,centers:centers.map(c=>c+1.5),header,dataBottom:y,footer,total:y+footer+3};
+ return {widths,heights,centers:centers.map(c=>c+1.5),header,groupHeader,dataBottom:y,footer,total:y+footer+3};
 }
 function cellTarget(project,target){const pg=project.pages.find(p=>p.id===target?.pageId),n=pg?.nodes.find(n=>n.id===target.nodeId);if(!n?.table)return null;
  const r=n.table.rowIds?.indexOf(target.rowId),c=n.table.colIds?.indexOf(target.colId);if(r<0||c<0||r===undefined||c===undefined)return null;
@@ -907,7 +1043,7 @@ function setTableAutoSize(n,enabled){
  n.table.autoSize=!!enabled;
 }
 function normalizeV6(p){prev.normalizeV5(p);p.schemaVersion=6;for(const pg of p.pages){pg.layoutOptions={busSymmetry:true,symmetryGap:64,...pg.layoutOptions};for(const n of pg.nodes){if(n.relativeLock===undefined)n.relativeLock=true;initTable(n);}}return p;}
-Object.assign(C,{cellMaterialIds,initTable,tableAxis,mergeTable,splitTable,tableMetrics,cellTarget,setTableAutoSize,symmetricLayout,display,normalizeV6});
+Object.assign(C,{cellMaterialIds,initTable,tableAxis,mergeTable,splitTable,tableTracks,tableHeaderIds,setTableHeaders,tableClassState,setTableRowClass,tableRowSections,tableColumnSections,projectTableWidth,tableMetrics,cellTarget,setTableAutoSize,symmetricLayout,display,normalizeV6});
 })(globalThis);
 
 /* 0.7: additive schema-6 behaviors; coordinates remain authoritative on disk. */
@@ -915,10 +1051,13 @@ Object.assign(C,{cellMaterialIds,initTable,tableAxis,mergeTable,splitTable,table
  const C=root.Core,prev={...C};
  const vectors={left:{x:-1,y:0},right:{x:1,y:0},top:{x:0,y:-1},bottom:{x:0,y:1}};
  function simplify(points){const out=[];for(const p of points){if(out.length&&Math.hypot(p.x-out.at(-1).x,p.y-out.at(-1).y)<.001)continue;out.push({...p});while(out.length>2){const [a,b,c]=out.slice(-3);if(Math.abs((b.x-a.x)*(c.y-b.y)-(b.y-a.y)*(c.x-b.x))>.001)break;out.splice(out.length-2,1);}}return out;}
- function descendants(pg,id){return C.relativeDescendantsGraph?C.relativeDescendantsGraph(pg,id):C.descendants(pg,id);}
+ function descendants(pg,id){return C.relativeMovementGraph?C.relativeMovementGraph(pg,id):C.descendants(pg,id);}
  function dragPlan(pg,selection,folds,mode){const plan=prev.dragPlan(pg,selection,folds,mode);for(const id of [...plan.ids])if(pg.nodes.find(n=>n.id===id)?.relativeLock)for(const next of descendants(pg,id))plan.ids.add(next);for(let i=0;i<pg.nodes.length;i++){let changed=false;for(const n of pg.nodes)if(n.anchorId&&plan.ids.has(n.anchorId)&&!plan.ids.has(n.id)){plan.ids.add(n.id);changed=true;}if(!changed)break;}plan.locked=[...plan.ids].filter(id=>pg.nodes.find(n=>n.id===id)?.locked);return plan;}
  function display(pg,folds=new Set(),compact=true,folded=new Set(),options={}){
-  const sized={...pg,nodes:pg.nodes.map(n=>n.table&&C.fitTableWords?C.fitTableWords(n):n.autoSize&&C.measureNode?{...n,...C.measureNode(n)}:n),buses:(pg.buses||[]).map(b=>b.autoAlign!==undefined?{...b,symmetry:false}:b)};
+  const sized={...pg,nodes:pg.nodes.map(n=>{
+   if(n.table){const fitted=C.fitTableWords?C.fitTableWords(n):n;return n._tableClassView?.axis==='col'?C.projectTableWidth(fitted):fitted;}
+   return n.autoSize&&C.measureNode?{...n,...C.measureNode(n)}:n;
+  }),buses:(pg.buses||[]).map(b=>b.autoAlign!==undefined?{...b,symmetry:false}:b)};
   const d=prev.display(sized,folds,compact,folded,options),shown=new Map(d.nodes.map(n=>[n.id,n])),offsets=d.layoutOffsets||new Map();
   const shift=(ids,key,delta)=>{d.layoutOffsets=offsets;for(const id of ids){const n=shown.get(id);if(!n||n.anchorId||n.locked)continue;n[key]+=delta;const o=offsets.get(id)||{x:0,y:0};offsets.set(id,{...o,[key]:o[key]+delta});}};
   for(const bus of pg.buses||[]){if(!bus.autoAlign||!['in','out'].includes(bus.mode))continue;const hub=shown.get(bus.hub);if(!hub)continue;const es=d.edges.filter(e=>e.bus===bus.id&&!e.proxy),ids=[...new Set(es.map(e=>bus.mode==='out'?e.target:e.source))],heads=ids.map(id=>shown.get(id));if(heads.length<2||heads.some(n=>!n||n.locked))continue;
@@ -1052,16 +1191,26 @@ C.hyphenateRussian=text=>String(text||'').replace(/[А-Яа-яЁё]{4,}/g,word=>
  }
  function display(pg,folds=new Set(),compact=true,folded=new Set(),options={}){
   const d=previous.display(pg,folds,compact,folded,options),rows=options.collapsedRows||new Set();if(!rows.size)return d;
-  const state=rowCollapseState(pg,rows,folds),hidden=new Set([...d.hidden,...state.hidden]),byId=new Map(pg.nodes.map(n=>[n.id,n]));
+  const state=rowCollapseState(pg,rows,folds),hidden=new Set([...d.hidden,...state.hidden]),byId=new Map(pg.nodes.map(n=>[n.id,n])),rawEdges=new Map(pg.edges.map(e=>[e.id,e]));
   d.nodes=d.nodes.filter(n=>!hidden.has(n.id));const shown=new Set(d.nodes.map(n=>n.id));
   for(const id of state.hidden){d.hiddenOwner.set(id,state.owner.get(id));d.map.set(id,state.owner.get(id));}
   const edges=[],seen=new Set();for(const e of d.edges){const sh=hidden.has(e.source),th=hidden.has(e.target);if(sh&&th)continue;
    if(th)continue;let out=e;if(sh){const root=state.owners.get(e.source),source=root?.node||d.hiddenOwner.get(e.source);if(!shown.has(source)||source===e.target)continue;const rowPort=root?.row&&C.ports(byId.get(source)).find(p=>p.rowId===root.row&&p.side==='right');out={...e,source,sourcePort:rowPort?.id||'right',proxy:true};delete out.bus;delete out.manualRoute;delete out.waypoints;}
-   if(!shown.has(out.source)||!shown.has(out.target))continue;const key=out.proxy?[out.source,out.sourcePort,out.target,out.targetPort,out.arrow,out.arrowStart].join('|'):out.id;if(seen.has(key))continue;seen.add(key);edges.push(out);
+   if(!shown.has(out.source)||!shown.has(out.target))continue;const key=out.proxy?[out.source,out.sourcePort,out.target,out.targetPort,out.arrow,out.arrowStart,C.edgeCaptionKey(out,byId.get(rawEdges.get(out.id)?.source))].join('|'):out.id;if(seen.has(key))continue;seen.add(key);edges.push(out);
   }
   d.edges=edges;d.hidden=hidden;d.rowCollapseState=state;return d;
  }
- function tableAxis(t,axis,index,remove=false){const out=previous.tableAxis(t,axis,index,remove);if(out.rowBehavior){const ids=new Set(out.rowIds);out.rowBehavior=Object.fromEntries(Object.entries(out.rowBehavior).filter(([id])=>ids.has(id)));}return out;}
+ function tableAxis(t,axis,index,remove=false){
+  const out=previous.tableAxis(t,axis,index,remove);
+  const {ids,headerKey,classKey}=C.tableTracks(out,axis);
+  if(out[headerKey])out[headerKey]=out[headerKey].filter(id=>ids.includes(id));
+  if(axis==='col'&&out[classKey])out[classKey]=Object.fromEntries(Object.entries(out[classKey]).filter(([id])=>ids.includes(id)));
+  if(out.rowBehavior||out.rowClasses){
+   const ids=new Set(out.rowIds);
+   for(const key of ['rowBehavior','rowClasses'])if(out[key])out[key]=Object.fromEntries(Object.entries(out[key]).filter(([id])=>ids.has(id)));
+  }
+  return out;
+ }
  function dragPlan(pg,selection,folds=new Set(),mode={}){
   const selected=new Set(selection),plan=previous.dragPlan(pg,selection,folds,mode);
   if(mode.collapsedRows?.size){const state=rowCollapseState(pg,mode.collapsedRows,folds);for(const [id,owner] of state.owner)if(selected.has(owner))plan.ids.add(id);}
@@ -1105,6 +1254,35 @@ C.hyphenateRussian=text=>String(text||'').replace(/[А-Яа-яЁё]{4,}/g,word=>
   return {parent:a.id,child:b.id,annotation:false};
  }
  function relativeDescendantsGraph(pg,id){const g=C.graph(pg),out=new Set(),queue=[id];for(let i=0;i<queue.length;i++)for(const next of g.adj.get(queue[i])||[])if(next!==id&&!out.has(next)){out.add(next);queue.push(next);}return out;}
+ function relativeChain(pg,id,excluded=[]){
+  const graph=C.graph(pg),seen=new Set([id,...excluded]),stack=[{id,depth:-1}],out=[];
+  while(stack.length){
+   const current=stack.pop();
+   if(current.depth>=0){if(seen.has(current.id))continue;seen.add(current.id);out.push(current);}
+   for(const next of [...(graph.adj.get(current.id)||[])].reverse())if(!seen.has(next))stack.push({id:next,depth:current.depth+1});
+  }
+  return out;
+ }
+ function relativeMovementGraph(pg,id,excluded=null){
+  const graph=C.graph(pg),nodes=new Map(pg.nodes.map(n=>[n.id,n]));
+  const out=new Set(),visited=new Map(),queue=[{id,blocked:new Set()}];
+  for(let i=0;i<queue.length;i++){
+   const current=queue[i],node=nodes.get(current.id);
+   if(node?.relativeLock===false)continue;
+   const local=current.id===id&&excluded!==null?excluded:node?.relativeExcluded;
+   const blocked=Array.isArray(local)&&local.length?new Set([...current.blocked,...local]):current.blocked;
+   // A shared block can continue through another path with fewer exclusions.
+   const previous=visited.get(current.id)||[];
+   if(previous.some(scope=>[...scope].every(next=>blocked.has(next))))continue;
+   visited.set(current.id,[...previous,blocked]);
+   for(const next of graph.adj.get(current.id)||[]){
+    if(next===id||blocked.has(next))continue;
+    out.add(next);
+    queue.push({id:next,blocked});
+   }
+  }
+  return out;
+ }
  function normalizeV6(p){const tableSizes=new Map(p.pages.flatMap(pg=>pg.nodes.filter(n=>n.table).map(n=>[pg.id+'::'+n.id,{w:n.w,h:n.h}]))),globals=new Map(p.pages.map(pg=>[pg.id,pg.layoutOptions?.busSymmetry===true]));prev.normalizeV6(p);for(const pg of p.pages){for(const b of pg.buses||[]){if(b.symmetry===undefined)b.symmetry=b.autoAlign??globals.get(pg.id);b.autoAlign=!!b.symmetry;b.alignGap||=pg.layoutOptions.symmetryGap||64;}for(const n of pg.nodes){const size=tableSizes.get(pg.id+'::'+n.id);if(size&&Number.isFinite(size.w)&&Number.isFinite(size.h)){n.w=size.w;n.h=size.h;}if(n.type==='decision'&&n.branchSymmetry===undefined)n.branchSymmetry=globals.get(pg.id);}pg.layoutOptions.busSymmetry=false;}return p;}
  function alignTargets(pg,d,hub,edges,axis,gap){const shown=new Map(d.nodes.map(n=>[n.id,n])),heads=[...new Set(edges.map(e=>e.target))].map(id=>shown.get(id)).filter(Boolean);if(heads.length<2)return;
   const size=axis==='y'?'h':'w',perp=axis==='y'?'x':'y',parent=shown.get(hub);if(!parent)return;heads.sort((a,b)=>a[axis]-b[axis]);
@@ -1155,7 +1333,7 @@ C.hyphenateRussian=text=>String(text||'').replace(/[А-Яа-яЁё]{4,}/g,word=>
   for(const drawing of pg.drawings||[]){const host=drawing.anchor&&ns.get(drawing.anchor);if(drawing.anchor&&!host)continue;const points=(drawing.points||[]).map(p=>({x:p.x+(host?.x||0),y:p.y+(host?.y||0)}));if(['rect','ellipse'].includes(drawing.type)&&points.length>1){const a=points[0],b=points.at(-1);if(box({x:Math.min(a.x,b.x),y:Math.min(a.y,b.y),w:Math.abs(a.x-b.x),h:Math.abs(a.y-b.y)}))drawings.add(drawing.id);}else if(path(points))drawings.add(drawing.id);}return {nodes,edges,drawings,buses};
  }
  function bulkPatch(pg,selection,patch,category='all'){const out=C.clone(pg);for(const [list,kind] of [['nodes','node'],['edges','edge'],['buses','bus'],['drawings','drawing']])for(const item of out[list]||[]){if(!(selection[kind]||[]).includes(item.id)||(category!=='all'&&category!==(kind==='node'?item.type:kind)))continue;if((item.editLocked&&!Object.hasOwn(patch,'editLocked'))||(kind==='edge'&&out.buses?.find(b=>b.id===item.bus)?.editLocked))continue;for(const [key,value] of Object.entries(patch)){const allowed={node:['editLocked','color','fill','fontSize','relativeLock','collapsible','locked','autoSize','tableAutoSize','tableWordWrap','branchSymmetry','branchGap'],edge:['editLocked','color','arrow','arrowStart','dashed','parentRole','style','labelCentered'],bus:['editLocked','color','symmetry','alignGap','style'],drawing:['editLocked','color','width']};if(!allowed[kind].includes(key)||(key.startsWith('branch')&&item.type!=='decision')||(key.startsWith('table')&&!item.table))continue;if(key==='color'){item[kind==='drawing'?'color':kind==='node'?'stroke':'stroke']=value;}else if(key==='tableAutoSize'&&item.table)C.setTableAutoSize(item,value);else if(key==='tableWordWrap'&&item.table)item.table.wordWrap=value;else if(key==='symmetry'&&kind==='bus'){item.symmetry=value;item.autoAlign=value;}else if(key==='autoSize'&&kind==='node'){if(value){item.autoBaseW=item.w;item.autoBaseH=item.h;}item.autoSize=value;}else item[key]=value;}}return out;}
- Object.assign(C,{edgeRelationship,relativeDescendantsGraph,normalizeV6,display,dragPlan,rectangleHits,bulkPatch,combSymmetry});
+ Object.assign(C,{edgeRelationship,relativeDescendantsGraph,relativeChain,relativeMovementGraph,normalizeV6,display,dragPlan,rectangleHits,bulkPatch,combSymmetry});
 })(globalThis.Core);
 
 /* Deletion keeps protected objects and their required endpoints intact. */
@@ -1181,7 +1359,7 @@ Core.deleteSelection=function(pg,selection){
 Core.duplicateSelection=function(pg,selection){
  const out=Core.clone(pg),wanted=new Set(selection),copies=pg.nodes.filter(n=>wanted.has(n.id)).map(Core.clone),ids=new Map(copies.map(n=>[n.id,Core.uid('node')])),edgeIds=new Map(),busIds=new Map(),byId=new Map(pg.nodes.map(n=>[n.id,n]));
  const effective=(n,seen=new Set())=>{if(!n||seen.has(n.id))return {x:0,y:0};seen.add(n.id);const host=byId.get(n.anchorId);if(host){const p=effective(host,seen);return {x:p.x+(n.anchorX||0),y:p.y+(n.anchorY||0)};}return {x:n.x+(n.offsetX||0),y:n.y+(n.offsetY||0)};};
- for(const cp of copies){const old=cp.id;cp.id=ids.get(old);if(ids.has(cp.anchorId))cp.anchorId=ids.get(cp.anchorId);else{if(cp.anchorId){const visible=effective(byId.get(old));cp.x=visible.x;cp.y=visible.y;cp.offsetX=cp.offsetY=0;}cp.anchorId=null;}cp.offsetX=(cp.offsetX||0)+38;cp.offsetY=(cp.offsetY||0)+38;out.nodes.push(cp);out.groups?.forEach(g=>{if(g.members.includes(old))g.members.push(cp.id);});}
+ for(const cp of copies){const old=cp.id;cp.id=ids.get(old);if(Array.isArray(cp.relativeExcluded))cp.relativeExcluded=cp.relativeExcluded.filter(id=>ids.has(id)).map(id=>ids.get(id));if(ids.has(cp.anchorId))cp.anchorId=ids.get(cp.anchorId);else{if(cp.anchorId){const visible=effective(byId.get(old));cp.x=visible.x;cp.y=visible.y;cp.offsetX=cp.offsetY=0;}cp.anchorId=null;}cp.offsetX=(cp.offsetX||0)+38;cp.offsetY=(cp.offsetY||0)+38;out.nodes.push(cp);out.groups?.forEach(g=>{if(g.members.includes(old))g.members.push(cp.id);});}
  const edges=pg.edges.filter(e=>ids.has(e.source)&&ids.has(e.target)).map(e=>{const id=Core.uid('edge');edgeIds.set(e.id,id);return {...Core.clone(e),id,source:ids.get(e.source),target:ids.get(e.target)};});
  for(const bus of pg.buses||[]){const members=edges.filter(e=>e.bus===bus.id);if(members.length<2)continue;const copy=Core.clone(bus);copy.id=Core.uid('bus');if(ids.has(bus.hub))copy.hub=ids.get(bus.hub);else{delete copy.hub;copy.mode='free';}if(copy.mode==='free'&&Number.isFinite(copy.axis))copy.axis+=38;busIds.set(bus.id,copy.id);(out.buses||=[]).push(copy);}
  for(const e of edges){if(busIds.has(e.bus))e.bus=busIds.get(e.bus);else delete e.bus;}out.edges.push(...edges);
@@ -1521,7 +1699,7 @@ Core.duplicateSelection=function(pg,selection){
  // or writing the projected position back into the document.
  function centreCompactHubs(pg,d,unconstrained=true){
   const ns=new Map(d.nodes.map(n=>[n.id,n])),g=displayGraphs.get(d),outside=new Set(C.layoutUnits(pg).filter(u=>u.outside).flatMap(u=>[...u.members]));
-  const hubs=d.nodes.filter(n=>outside.has(n.id)&&!n.locked&&!n.anchorId&&!n.table&&n.type!=='decision'&&!annotation(n));
+  const hubs=d.nodes.filter(n=>outside.has(n.id)&&!n.locked&&(n.editLocked||n.relativeLock!==false&&!n.relativeExcluded?.length)&&!n.anchorId&&!n.table&&n.type!=='decision'&&!annotation(n));
   hubs.sort((a,b)=>descendantsInGraph(g,a.id).size-descendantsInGraph(g,b.id).size);
   for(const hub of hubs){
    const constraint=d.symmetryGroups.find(g=>g.parent===hub.id);
@@ -1538,6 +1716,11 @@ Core.duplicateSelection=function(pg,selection){
   }
  }
  function display(pg,folds=new Set(),compact=true,folded=new Set(),options={}){
+  if(options.tableClassViews)pg={...pg,nodes:pg.nodes.map(n=>{
+   if(folded.has(n.id))return n;
+   const view=C.tableClassState(n.table,options.tableClassViews.get(C.rowKey(pg.id,n.id)));
+   return view?{...n,_tableClassView:view}:n;
+  })};
   if(pg.collapseMode==='groups'||!pg.collapseMode&&pg.groups?.length&&!pg.nodes.some(n=>n.collapsible))return prev.display(pg,folds,compact,folded,options);
   const opts={...pg.layoutOptions,...options},neutral={...pg,layoutOptions:{...opts,autoSpace:false,busSymmetry:false},nodes:pg.nodes.map(n=>({...n,branchSymmetry:false})),buses:(pg.buses||[]).map(b=>({...b,symmetry:false,autoAlign:false})),symmetrySets:[]};
   const d=prev.display(neutral,expandedFolds(pg,folds),false,folded,{...opts,autoSpace:false,busSymmetry:false}),graph=C.graph(pg);displayGraphs.set(d,graph);d.buses=pg.buses||[];d.symmetryGroups=[];
@@ -1558,7 +1741,17 @@ Core.duplicateSelection=function(pg,selection){
  }
  function dragPlan(pg,selection,folds=new Set(),mode={}){const plan=prev.dragPlan(pg,selection,expandedFolds(pg,folds),mode),picked=new Set(selection);
   for(const id of selection){const n=pg.nodes.find(n=>n.id===id);if(!n||n.editLocked||n.locked||!(n.relativeLock||mode.moveChain||folds.has(id)))continue;
-   const cohort=coupledRoots(pg,id);if(cohort.size>1)for(const root of cohort){plan.ids.add(root);for(const next of C.relativeDescendantsGraph(pg,root))plan.ids.add(next);}
+   const cohort=coupledRoots(pg,id);
+   if(cohort.size>1){
+    const descendants=mode.moveChain||folds.has(id)&&!n.relativeLock?C.relativeDescendantsGraph:C.relativeMovementGraph;
+    const reachable=descendants(pg,id);
+    const blocked=new Set([...C.relativeDescendantsGraph(pg,id)].filter(next=>!reachable.has(next)));
+    for(const root of cohort){
+     if(blocked.has(root)&&!picked.has(root))continue;
+     plan.ids.add(root);
+     for(const next of descendants(pg,root))if(!blocked.has(next)||picked.has(next))plan.ids.add(next);
+    }
+   }
   }
   for(const n of pg.nodes)if(n.locked&&!picked.has(n.id))plan.ids.delete(n.id);plan.locked=[...picked].filter(id=>{const n=pg.nodes.find(n=>n.id===id);return n?.locked||n?.editLocked});return plan;
  }
@@ -1697,6 +1890,25 @@ Core.preflightTableChange=function(pg,id,table){
 
 // The editor and loader share these presentation limits.
 Core.presentationRanges={fontSize:[1,1000],width:[0,1000]};
+Core.decisionLabels=Object.freeze({yes:'Да',no:'Нет'});
+Core.decisionResult=function(edge){
+ if(edge.decisionResult==='custom')return null;
+ if(Object.hasOwn(Core.decisionLabels,edge.decisionResult))return edge.decisionResult;
+ const label=typeof edge.label==='string'?edge.label.trim().toLowerCase():'';
+ if(label==='да'||label==='yes')return 'yes';
+ if(label==='нет'||label==='no')return 'no';
+ return null;
+};
+Core.edgeCaption=function(edge,source){
+ const result=source?.type==='decision'?Core.decisionResult(edge):null;
+ const text=result&&edge.decisionResult===result?Core.decisionLabels[result]:edge.label||'';
+ const display=edge.labelDisplay||(result&&source.decisionLabelStyle==='emoji'?(result==='yes'?'check':'cross'):'text');
+ return {text,result,emoji:display==='check'||display==='cross'?display:null};
+};
+Core.edgeCaptionKey=function(edge,source){
+ const {emoji,result}=Core.edgeCaption(edge,source);
+ return emoji||result||'';
+};
 // Validate values before any legacy coercion or interpolation into HTML/SVG.
 Core.validatePresentation=function(project){
  const number=(obj,key,min,max,legacyString=false)=>{
@@ -1710,10 +1922,15 @@ Core.validatePresentation=function(project){
  for(const pg of project.pages||[]){
   for(const n of pg.nodes||[]){
    number(n,'fontSize',...Core.presentationRanges.fontSize,true);
+   if(n.decisionLabelStyle!==undefined&&!['text','emoji'].includes(n.decisionLabelStyle))throw Error('Некорректный вид подписи выходов условия');
    if(n.table){
     if(n.table.wordWrap!==undefined&&!['words','hyphenate'].includes(n.table.wordWrap))throw Error('Некорректный перенос слов');
     for(const row of n.table.cells||[])for(const cell of row)if(cell)number(cell,'fontSize',...Core.presentationRanges.fontSize);
    }
+  }
+  for(const edge of pg.edges||[]){
+   if(edge.labelDisplay!==undefined&&!['text','check','cross'].includes(edge.labelDisplay))throw Error('Некорректный вид подписи связи');
+   if(edge.decisionResult!==undefined&&!['yes','no','custom'].includes(edge.decisionResult))throw Error('Некорректный результат условия');
   }
   for(const item of [...pg.edges||[],...pg.buses||[],...pg.drawings||[]]){number(item,'width',...Core.presentationRanges.width);number(item,'fontSize',...Core.presentationRanges.fontSize);}
  }

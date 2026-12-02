@@ -1,6 +1,6 @@
 'use strict';
-const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict'),{pathToFileURL}=require('node:url'),{playwright:pw}=require('./browser_runtime');
-const B=path.resolve(__dirname,'..'),exe=process.env.STUDIO_DESKTOP_EXE||path.join(B,'desktop/dist/win-unpacked/Pipeline Studio.exe'),version=fs.readFileSync(path.join(B,'VERSION'),'utf8').trim(),checks=[],errors=[],check=(name,value)=>{assert(value,name);checks.push(name);console.log('PASS',name)};
+const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict'),{pathToFileURL}=require('node:url'),{playwright:pw,desktopExecutable:exe}=require('./browser_runtime');
+const B=path.resolve(__dirname,'..'),version=fs.readFileSync(path.join(B,'VERSION'),'utf8').trim(),checks=[],errors=[],check=(name,value)=>{assert(value,name);checks.push(name);console.log('PASS',name)};
 const fixture=()=>({id:'native-review',format:'pipeline-studio',schemaVersion:6,title:'Native review',revision:0,materials:[],viewState:{compact:false},pages:[{id:'p',title:'Page',collapseMode:'nodes',nodes:['a','b','c'].map((id,i)=>({id,title:id,type:'block',x:i?400:100,y:i===2?300:100,w:120,h:60,relativeLock:true})),edges:[{id:'ab',source:'a',target:'b',sourcePort:'right',targetPort:'left',bus:'comb'},{id:'ac',source:'a',target:'c',sourcePort:'right',targetPort:'left',bus:'comb'}],buses:[{id:'comb',hub:'a',mode:'out',port:'right',symmetry:false}],groups:[],drawings:[],layoutOptions:{autoSpace:false,busSymmetry:false}}]});
 const read=file=>JSON.parse(fs.readFileSync(file,'utf8').match(/<script id="pipeline-document" type="application\/json">([\s\S]*?)<\/script>/)[1]);
 function samplePDF(){
@@ -9,14 +9,15 @@ function samplePDF(){
  const start=text.length;text+='xref\n0 5\n0000000000 65535 f \n'+offsets.slice(1).map(n=>String(n).padStart(10,'0')+' 00000 n \n').join('')+'trailer\n<< /Size 5 /Root 1 0 R >>\nstartxref\n'+start+'\n%%EOF\n';return Buffer.from(text,'ascii');
 }
 (async()=>{
+ fs.mkdirSync(path.join(B,'qa'),{recursive:true});
  const base=fs.mkdtempSync(path.join(B,'qa/review-desktop-')),author=path.join(base,'author'),recipient=path.join(base,'recipient');fs.mkdirSync(path.join(author,'materials'),{recursive:true});fs.mkdirSync(path.join(author,'Reports'));fs.mkdirSync(path.join(recipient,'materials'),{recursive:true});
  const source=path.join(author,'materials/diagram.png'),target=path.join(author,'Process.html'),saveAs=path.join(author,'Reports/Process.html');fs.writeFileSync(source,Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aF1sAAAAASUVORK5CYII=','base64'));
- const startup=path.join(base,'Startup.json');fs.writeFileSync(startup,JSON.stringify({...fixture(),title:'STARTUP DOCUMENT'}));
+ const startup=path.join(base,'Стартовый документ.json');fs.writeFileSync(startup,JSON.stringify({...fixture(),title:'STARTUP DOCUMENT'}));
  const env={...process.env};delete env.ELECTRON_RUN_AS_NODE;
- const app=await pw._electron.launch({executablePath:exe,args:['--studio-hidden','--studio-no-register','--studio-test-profile',path.join(base,'profile'),startup],env,timeout:60000}),p=await app.firstWindow();p.on('pageerror',e=>errors.push(e.message));p.setDefaultTimeout(15000);
+ const app=await pw._electron.launch({executablePath:exe,args:['--studio-hidden','--studio-no-register','--studio-test-profile',path.join(base,'profile'),path.basename(startup)],cwd:base,env,timeout:60000}),p=await app.firstWindow();p.on('pageerror',e=>errors.push(e.message));p.setDefaultTimeout(15000);
  try{
   await p.waitForFunction(()=>Studio.state.project?.title==='STARTUP DOCUMENT'&&!Studio.state.home);check('N13 packaged fresh startup opens its command-line document after editor initialization',await p.evaluate(()=>Studio.state.project.title==='STARTUP DOCUMENT'));await p.evaluate(()=>Studio.closeProject());
-  await p.waitForSelector('#home-new');check('Packaged EXE and editor both report '+version,(await app.evaluate(({app})=>app.getVersion()))===version&&(await p.locator('.version-tag').innerText())===version);
+  await p.waitForSelector('#home-new');check('Packaged application and editor both report '+version,(await app.evaluate(({app})=>app.getVersion()))===version&&(await p.locator('.version-tag').innerText())===version);
   await app.evaluate(({dialog},{source,target})=>{global.reviewPick=source;global.reviewTarget=target;dialog.showOpenDialog=async()=>({canceled:false,filePaths:[global.reviewPick]});dialog.showSaveDialog=async()=>({canceled:false,filePath:global.reviewTarget});},{source,target});
   await p.evaluate(async project=>{await Studio.activateDocument(project);const info=await STUDIO_DESKTOP.call('pick',{});Studio.change(()=>Studio.state.project.materials.push({...info,id:'nested',title:'Nested image',kind:'image',version:1}));await Studio.saveDocument()},fixture());
   check('First native save serializes a nested source from the selected HTML location',read(target).materials[0].path==='materials/diagram.png'&&await p.evaluate(()=>Studio.state.project.materials[0].path==='materials/diagram.png'&&!Studio.state.fileDirty));
@@ -32,7 +33,7 @@ function samplePDF(){
   const moved=path.join(recipient,'Process.html'),movedSource=path.join(recipient,'materials/diagram.png');fs.copyFileSync(target,moved);fs.copyFileSync(source,movedSource);
   await p.evaluate(()=>Studio.closeProject());await app.evaluate((_,file)=>global.reviewPick=file,moved);await p.locator('#home-open').click();await p.waitForSelector('#stage');
   const resolved=await p.evaluate(()=>Studio.resolveMaterial(Studio.state.project.materials[0]));
-  check('Packaged EXE resolves transferred HTML sources beside the recipient document',resolved===pathToFileURL(movedSource).href&&fs.existsSync(source));
+  check('Packaged application resolves transferred HTML sources beside the recipient document',resolved===pathToFileURL(movedSource).href&&fs.existsSync(source));
   await p.evaluate(()=>Studio.saveDocument());const transferred=read(moved).materials[0];
   check('Saving transferred HTML keeps the recipient original and its signed link',transferred.path==='materials/diagram.png'&&transferred.nativePath===movedSource&&new URL(transferred.nativeOpenURL).searchParams.get('path')===movedSource&&await p.evaluate(()=>Studio.state.project.materials[0].path==='materials/diagram.png'));
   await p.evaluate(()=>Studio.closeProject());await p.locator('#home-open').click();await p.waitForSelector('#stage');
@@ -44,7 +45,7 @@ function samplePDF(){
   await p.evaluate(()=>Studio.closeProject());await app.evaluate((_,file)=>global.reviewPick=file,relativeSaved);await p.locator('#home-open').click();await p.waitForSelector('#stage');
   check('Reopening Save As still resolves the same relative original and preview',await p.evaluate(()=>Studio.resolveMaterial(Studio.state.project.materials[0]))===pathToFileURL(movedSource).href&&await p.evaluate(()=>Studio.resolveMaterial(Studio.state.project.materials[0],true))===pathToFileURL(preview).href);
   const externalDir=path.join(base,'External'),externalBudget=path.join(externalDir,'Budget.xlsx');fs.mkdirSync(externalDir);fs.writeFileSync(externalBudget,'chosen external budget');fs.writeFileSync(path.join(reports,'Budget.xlsx'),'different neighbour');
-  await app.evaluate(({shell},file)=>{global.reviewPick=file;shell.openPath=async p=>{global.reviewOpenedBudget=p;return ''}},externalBudget);await p.evaluate(()=>Studio.registry('a'));await p.locator('#material-new-link').click();await p.locator('#mat-file-pick').click();await p.waitForFunction(()=>!document.querySelector('#mat-save').disabled);await p.locator('#mat-save').click();await p.waitForSelector('#registry-body');const budgetId=await p.evaluate(file=>Studio.state.project.materials.find(m=>m.nativePath===file).id,externalBudget);await p.locator('[data-mopen="'+budgetId+'"]').click();
+  await app.evaluate(({shell},file)=>{global.reviewPick=file;shell.openPath=async p=>{global.reviewOpenedBudget=p;return ''}},externalBudget);await p.evaluate(()=>Studio.registry('a'));await p.locator('#material-new-link').click();await p.locator('#mat-file-pick').click();await p.waitForFunction(()=>!document.querySelector('#mat-save').disabled);await p.locator('#mat-save').click();await p.waitForSelector('#registry-body');const budgetId=await p.evaluate(file=>Studio.state.project.materials.find(m=>m.nativePath===file).id,externalBudget);await p.locator('[data-material-action=external][data-material-id="'+budgetId+'"]').click();
   check('Actual source picker and open command retain the selected external Budget.xlsx',await app.evaluate(()=>global.reviewOpenedBudget)===externalBudget);await p.locator('.modal [data-close]').first().click();
   await p.evaluate(()=>{Studio.state.selected=new Set(['a','b','c']);Studio.render()});await p.keyboard.press('Control+d');
   check('Packaged Ctrl+D creates separate original and copied combs',await p.evaluate(()=>{const pg=Studio.state.project.pages[0];return pg.nodes.length===6&&pg.buses.length===2&&pg.edges.filter(e=>e.bus===pg.buses[0].id).length===2&&pg.edges.filter(e=>e.bus===pg.buses[1].id).length===2}));
