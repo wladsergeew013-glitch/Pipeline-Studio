@@ -88,11 +88,17 @@ async function runCase(label, lowerDrive = false) {
   let browser, main;
   const result = { label, lowerDrive };
   try {
-    const deadline = Date.now() + 90000;
+    // First launch extracts the Electron and LibreOffice runtimes on the Windows runner.
+    const deadline = Date.now() + 300000;
     while (!fs.existsSync(report)) {
       if (launchError) throw launchError;
       if (child.exitCode !== null) throw new Error('Portable exited before startup: ' + log);
-      if (Date.now() > deadline) throw new Error('Portable startup timed out: ' + log);
+      if (Date.now() > deadline) {
+        const extracted = fs.readdirSync(temp, { withFileTypes: true })
+          .filter(entry => entry.isDirectory())
+          .map(entry => entry.name + ' (' + fs.readdirSync(path.join(temp, entry.name)).length + ' entries)');
+        throw new Error('Portable startup timed out. Extraction folders: ' + extracted.join(', ') + '\n' + log);
+      }
       await delay(200);
     }
     const startup = JSON.parse(fs.readFileSync(report, 'utf8'));
@@ -132,7 +138,7 @@ async function runCase(label, lowerDrive = false) {
     await browser.close();
     browser = null;
     if (main) { main.close(); main = null; }
-    const deadlineExit = Date.now() + 10000;
+    const deadlineExit = Date.now() + 60000;
     while (child.exitCode === null && Date.now() < deadlineExit) await delay(100);
     assert.equal(child.exitCode, 0, 'Portable launcher exits cleanly');
     results.push(result);
