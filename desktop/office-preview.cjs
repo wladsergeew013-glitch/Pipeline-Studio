@@ -47,9 +47,11 @@ function createOfficePreview(candidates) {
   const cached = new Map(), pending = new Map();
   let directory, running, closed = false, queue = Promise.resolve();
 
-  function runConverter(executable, args) {
+  function runConverter(executable, args, work) {
     return new Promise((resolve, reject) => {
-      const child = spawn(executable, args, { stdio: 'ignore', windowsHide: true, detached: process.platform !== 'win32' });
+      const windows = process.platform === 'win32';
+      const env = windows ? { ...process.env, TEMP: work, TMP: work } : process.env;
+      const child = spawn(executable, args, { cwd: work, env, stdio: 'ignore', windowsHide: true, detached: !windows });
       running = child;
       let timedOut = false, failedToStart = false;
       const timeout = setTimeout(() => {
@@ -70,9 +72,11 @@ function createOfficePreview(candidates) {
 
   async function convert(file, extension, stamp, key) {
     if (closed) throw Error('Studio завершает работу');
-    const executable = findExecutable(candidates);
-    if (!executable) throw Error('Для встроенного предпросмотра установите LibreOffice');
-    directory ||= fs.mkdtempSync(path.join(os.tmpdir(), 'pipeline-studio-preview-'));
+    const converter = findExecutable(candidates);
+    if (!converter) throw Error('Для встроенного предпросмотра установите LibreOffice');
+    const executable = fs.realpathSync.native(converter);
+    const temp = fs.realpathSync.native(os.tmpdir()).replace(/^[a-z]:/, drive => drive.toUpperCase());
+    directory ||= fs.mkdtempSync(path.join(temp, 'pipeline-studio-preview-'));
     const work = await fsp.mkdtemp(path.join(directory, 'office-'));
     const input = path.join(work, 'document' + extension), pdf = path.join(work, 'document.pdf');
     const profile = path.join(work, 'profile'), user = path.join(profile, 'user');
@@ -84,7 +88,7 @@ function createOfficePreview(candidates) {
       if (await sourceStamp(file) !== stamp) throw Error('Документ изменился. Откройте предпросмотр ещё раз');
       if (closed) throw Error('Studio завершает работу');
       const profileOption = '-env:UserInstallation=' + pathToFileURL(profile).href;
-      await runConverter(executable, [profileOption, '--headless', '--norestore', '--convert-to', 'pdf', '--outdir', work, input]);
+      await runConverter(executable, [profileOption, '--headless', '--norestore', '--convert-to', 'pdf', '--outdir', work, input], work);
       if (await sourceStamp(file) !== stamp) throw Error('Документ изменился. Откройте предпросмотр ещё раз');
       const handle = await fsp.open(pdf, 'r').catch(error => {
         if (error.code !== 'ENOENT') throw error;

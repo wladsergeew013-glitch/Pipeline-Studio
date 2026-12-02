@@ -8,7 +8,7 @@
 
 ПД сохраняет центр при уплотнении ветвей, а статусы остаются над блоками при панорамировании. Общий пайплайн ВК/ОВ сохраняет внутреннюю раскладку при раскрытии соседей; парные связи выбирают одинаковые изгибы и ограничивают движение у препятствий. Добавлен ползунок расстояния между пайплайнами 24–600 px. Исправлено открытие HTML после переноса EXE. [Симметрия и проверки](docs/SHARED-SYMMETRY-2026-10-07.md). [Центрирование и статусы](docs/VIEW-ANCHORS-2026-10-06.md). [Стенд проверки раскладки](docs/LAYOUT-LAB.md). [Перенос приложения](docs/PORTABLE-TRANSFER-2026-10-05.md).
 
-В Windows запустите `Pipeline-Studio-<версия>-x64.exe`. В Linux распакуйте архив `Pipeline-Studio-<версия>-linux-x64.tar.gz` и запустите `./start.sh` из распакованной папки. В Studio создайте документ или выберите «Открыть HTML». Обе сборки включают Electron и запускаются без установки Python, Node.js или локального сервера. Пример находится в `documents/Demo.html`. Автономный `Pipeline-Studio.html` также можно открыть в Chrome или Edge. Прямое открытие готового HTML запускает просмотрщик; для редактирования откройте его через Studio.
+В Windows распакуйте `Pipeline-Studio-<версия>-windows-x64.zip` и запустите `Pipeline Studio.exe` из этой папки. В Linux распакуйте архив `Pipeline-Studio-<версия>-linux-x64.tar.gz` и запустите `./start.sh` из распакованной папки. В Studio создайте документ или выберите «Открыть HTML». Обе сборки включают Electron и запускаются без установки Python, Node.js или локального сервера. Пример находится в `documents/Demo.html`. Автономный `Pipeline-Studio.html` также можно открыть в Chrome или Edge. Прямое открытие готового HTML запускает просмотрщик; для редактирования откройте его через Studio.
 
 [Проводник из HTML и старые примечания](docs/HTML-EXPLORER-NOTES-2026-10-04.md). [Windows EXE](docs/DESKTOP-2026-10-04.md). [Пути и открытие оригиналов](docs/MATERIALS-ORIGINALS-2026-10-03.md). [Добавление источников](docs/SOURCE-EDITOR-2026-10-03.md). [Статусы таблиц](docs/TABLE-STATUS-2026-10-03.md). [Единый масштаб блоков, эмодзи и капсул](docs/DIAGRAM-SCALE-2026-10-03.md). Предыдущие итерации: [обратимые режимы и общие цепочки](docs/ADAPTIVE-VIEWS-2026-10-03.md), [исправления редактора](docs/WORKFLOWS-2026-10-03.md), [раздельные капсулы статусов](docs/STATUS-CAPSULES-2026-10-03.md).
 
@@ -82,7 +82,7 @@ Ctrl+S сохраняет HTML документа. Браузерный черн
 
 | Целевая ОС и среда сборки | Команда из корня проекта | Результат |
 | --- | --- | --- |
-| Windows x64 | `tools\build-windows.bat` | `desktop/dist/windows/Pipeline-Studio-<версия>-x64.exe` |
+| Windows x64 | `tools\build-windows.bat` | `desktop/dist/windows/Pipeline-Studio-<версия>-windows-x64.zip` |
 | Linux x64 | `./tools/build-linux.sh` | `desktop/dist/linux/Pipeline-Studio-<версия>-linux-x64.tar.gz` |
 
 Общий редактор и файловый мост находятся в `app/static/` и `desktop/`. Системные адаптеры находятся в `desktop/platform/`, настройки упаковки каждой ОС — в `desktop/packaging/`. Для запуска Linux-версии нужна графическая сессия и системные библиотеки Electron, в том числе GTK и NSS. Переносите распакованную папку целиком. Профиль хранится в `$XDG_CONFIG_HOME/Pipeline Studio` (обычно `~/.config/Pipeline Studio`).

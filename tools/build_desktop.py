@@ -47,7 +47,7 @@ def main():
 
     if (ROOT / 'VERSION').read_text('utf-8').strip() != version:
         raise SystemExit('VERSION changed during packaging. Restart the build.')
-    suffix = 'x64.exe' if platform == 'windows' else 'linux-x64.tar.gz'
+    suffix = 'windows-x64.zip' if platform == 'windows' else 'linux-x64.tar.gz'
     artifact = DESKTOP / 'dist' / platform / f'Pipeline-Studio-{version}-{suffix}'
     if not artifact.is_file() or not artifact.stat().st_size:
         raise SystemExit(f'Expected artifact is missing or empty: {artifact}')

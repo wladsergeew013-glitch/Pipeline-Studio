@@ -9,7 +9,7 @@ const { fileURLToPath } = require('node:url');
 const { playwright } = require('./browser_runtime');
 const root = path.resolve(__dirname, '..');
 const version = fs.readFileSync(path.join(root, 'VERSION'), 'utf8').trim();
-const original = process.env.STUDIO_PORTABLE_EXE || path.join(root, 'desktop/dist/windows', `Pipeline-Studio-${version}-x64.exe`);
+const original = process.env.STUDIO_PORTABLE_ZIP || path.join(root, 'desktop/dist/windows', `Pipeline-Studio-${version}-windows-x64.zip`);
 const diagnose = process.argv.includes('--diagnose');
 fs.mkdirSync(path.join(root, 'qa'), { recursive: true });
 const fixture = fs.mkdtempSync(path.join(root, 'qa/portable-transfer-'));
@@ -18,8 +18,8 @@ const fixture = fs.mkdtempSync(path.join(root, 'qa/portable-transfer-'));
 const runtimeFixture = fs.mkdtempSync(path.join(os.tmpdir(), 'pipeline-portable-runtime-'));
 const delivery = path.join(fixture, 'Другой компьютер', 'dist');
 fs.mkdirSync(delivery, { recursive: true });
-const exe = path.join(delivery, path.basename(original));
-fs.copyFileSync(original, exe);
+execFileSync('tar.exe', ['-xf', original, '-C', delivery], { timeout: 180000, windowsHide: true });
+const exe = path.join(delivery, 'Pipeline Studio.exe');
 const samples = path.join(root, 'documents');
 const officeName = fs.readdirSync(samples).find(name => name.startsWith('02 ') && name.endsWith('.docx'));
 const officeFile = path.join(delivery, officeName);
@@ -88,17 +88,11 @@ async function runCase(label, lowerDrive = false) {
   let browser, main;
   const result = { label, lowerDrive };
   try {
-    // First launch extracts the Electron and LibreOffice runtimes on the Windows runner.
-    const deadline = Date.now() + 300000;
+    const deadline = Date.now() + 90000;
     while (!fs.existsSync(report)) {
       if (launchError) throw launchError;
       if (child.exitCode !== null) throw new Error('Portable exited before startup: ' + log);
-      if (Date.now() > deadline) {
-        const extracted = fs.readdirSync(temp, { withFileTypes: true })
-          .filter(entry => entry.isDirectory())
-          .map(entry => entry.name + ' (' + fs.readdirSync(path.join(temp, entry.name)).length + ' entries)');
-        throw new Error('Portable startup timed out. Extraction folders: ' + extracted.join(', ') + '\n' + log);
-      }
+      if (Date.now() > deadline) throw new Error('Portable startup timed out: ' + log);
       await delay(200);
     }
     const startup = JSON.parse(fs.readFileSync(report, 'utf8'));
@@ -132,7 +126,7 @@ async function runCase(label, lowerDrive = false) {
       assert(fs.existsSync(savedAs));
       assert.equal(await page.evaluate(() => Studio.document.nativePath), savedAs);
       result.openAndSave = true;
-      console.log('PASS Copied portable EXE opens and saves HTML and previews a DOCX:', label, lowerDrive ? '(lowercase drive)' : '');
+      console.log('PASS Portable extracted from ZIP opens and saves HTML and previews a DOCX:', label, lowerDrive ? '(lowercase drive)' : '');
     }
     await page.close();
     await browser.close();
@@ -140,7 +134,7 @@ async function runCase(label, lowerDrive = false) {
     if (main) { main.close(); main = null; }
     const deadlineExit = Date.now() + 60000;
     while (child.exitCode === null && Date.now() < deadlineExit) await delay(100);
-    assert.equal(child.exitCode, 0, 'Portable launcher exits cleanly');
+    assert.equal(child.exitCode, 0, 'The extracted application exits cleanly');
     results.push(result);
   } finally {
     if (main) main.close();

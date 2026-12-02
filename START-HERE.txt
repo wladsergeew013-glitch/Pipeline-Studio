@@ -1,7 +1,7 @@
 Pipeline Studio
 
 Номер версии указан в VERSION.
-В Windows x64 запустите Pipeline-Studio-<версия>-x64.exe.
+В Windows x64 распакуйте Pipeline-Studio-<версия>-windows-x64.zip и запустите Pipeline Studio.exe.
 В Linux x64 распакуйте Pipeline-Studio-<версия>-linux-x64.tar.gz и запустите ./start.sh.
 Обе версии включают Electron и запускаются без Python, Node.js или локального HTTP-хоста.
 Создайте документ или откройте свой HTML / JSON через стартовый экран.
