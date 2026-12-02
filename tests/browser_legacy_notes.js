@@ -52,7 +52,12 @@ const note=(id,x)=>({id,type:'note',title:'Тестовое примечание
  await p.locator('#block-text-vertical').selectOption('bottom');
  await p.locator('#block-text-size').fill('23');
  await p.locator('#text-save').click();
- ok('Text toolbar applies and stores block formatting',await p.evaluate(()=>{const id=[...Studio.state.selected][0],n=Studio.state.project.pages[0].nodes.find(n=>n.id===id),label=document.querySelector('[data-node="'+id+'"] .node-label');return n.title==='Обработать заявку'&&n.bold&&n.underline&&n.align==='left'&&n.verticalAlign==='bottom'&&n.fontSize===23&&getComputedStyle(label).textAlign==='left'&&getComputedStyle(label.parentElement).justifyContent==='flex-end';}));
+ const formatting=await p.evaluate(()=>{
+  const id=[...Studio.state.selected][0],n=Studio.state.project.pages[0].nodes.find(n=>n.id===id),label=document.querySelector('[data-node="'+id+'"] .node-label');
+  return {title:n.title,bold:n.bold,underline:n.underline,align:n.align,vertical:n.verticalAlign,size:n.fontSize,cssAlign:getComputedStyle(label).textAlign,cssVertical:getComputedStyle(label.parentElement).justifyContent};
+ });
+ assert.deepEqual(formatting,{title:'Обработать заявку',bold:true,underline:true,align:'left',vertical:'bottom',size:23,cssAlign:'left',cssVertical:'flex-end'});
+ ok('Text toolbar applies and stores block formatting',true);
  ok('Legacy note UI emits no JavaScript errors',errors.length===0);
  }finally{fs.writeFileSync(path.join(B,'qa/browser-legacy-notes.json'),JSON.stringify({checks,errors},null,2));await browser.close()}console.log('TOTAL',checks.length);
 })().catch(e=>{console.error(e);process.exitCode=1});
