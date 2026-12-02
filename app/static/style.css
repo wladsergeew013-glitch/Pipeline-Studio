@@ -675,5 +675,5 @@ button.close-button .ui-icon{width:24px;height:24px;stroke-width:2}
 .element-identity{display:grid;gap:4px;min-width:0;font-size:12px;overflow-wrap:anywhere}
 .element-identity + .element-identity{margin-top:8px}
 .element-identity .row{flex-wrap:nowrap;gap:5px}
-.element-identity input{flex:1;min-width:0;min-height:28px;padding:4px 7px;font:11px ui-monospace,monospace}
+.element-identity code{flex:1;min-width:0;padding:5px 7px;border-radius:4px;background:var(--soft);font:11px ui-monospace,monospace;user-select:text}
 .element-identity button{width:28px;min-height:28px;flex:none;padding:4px}

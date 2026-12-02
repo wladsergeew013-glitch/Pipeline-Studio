@@ -4383,7 +4383,7 @@ function renderInspectorTabs(panel,sel,count){
 }
 function identityField(title,id,kind){
  const name=`ID ${title}`;
- return `<div class="element-identity"><span>${esc(name)}</span><div class="row"><input type="text" readonly aria-label="${esc(name)}" title="${esc(id)}" value="${esc(id)}" data-identity="${kind}"><button type="button" class="ui-command" data-copy-identity title="Скопировать ${esc(name)}" aria-label="Скопировать ${esc(name)}">${uiIcon('copy')}</button></div></div>`;
+ return `<div class="element-identity"><span>${esc(name)}</span><div class="row"><code data-identity="${kind}">${esc(id)}</code><button type="button" class="ui-command" data-copy-identity title="Скопировать ${esc(name)}" aria-label="Скопировать ${esc(name)}">${uiIcon('copy')}</button></div></div>`;
 }
 function renderElementIdentity(panel,obj,node,cell){
  const header=$('.property-header',panel);if(!header||!obj)return;
@@ -4401,9 +4401,13 @@ function renderElementIdentity(panel,obj,node,cell){
   [...links.values()].map(({id,title})=>identityField(title,id,'target')).join('');
  header.insertAdjacentHTML('afterend',section('element-identity','Идентификаторы',content,links.size>0,'chain'));
  for(const button of $$('[data-copy-identity]',panel))button.onclick=async()=>{
-  const input=button.previousElementSibling;
-  try{await navigator.clipboard.writeText(input.value);toast('ID скопирован');}
-  catch{input.focus();input.select();toast('ID выделен. Нажмите Ctrl+C.');}
+  const code=button.previousElementSibling;
+  try{await navigator.clipboard.writeText(code.textContent);toast('ID скопирован');}
+  catch{
+   const range=document.createRange(),selection=window.getSelection();
+   range.selectNodeContents(code);selection.removeAllRanges();selection.addRange(range);
+   toast('ID выделен. Нажмите Ctrl+C.');
+  }
  };
 }
 function renderInspector(){
