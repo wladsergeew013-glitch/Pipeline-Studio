@@ -1,6 +1,6 @@
 {
-  "baseVersion": "0.7.35",
-  "baseCommit": "4f272dea69934194639d54e1cbaad4020a7428e2",
+  "baseVersion": "0.7.41",
+  "baseCommit": "9fdb7f8154e67aa273d732d0148cdc38d31bbefe",
   "schemaVersion": 6,
   "publicRelease": true,
   "status": "released",

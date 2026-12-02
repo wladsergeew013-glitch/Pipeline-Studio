@@ -1373,19 +1373,73 @@ Core.deleteSelection=function(pg,selection){
  C.arrange=(pg,ids,mode)=>arrange(pg,ids.filter(id=>!pg.nodes.find(n=>n.id===id)?.editLocked),mode);
  C.autoLayout=(pg,group)=>{const model={...pg,edges:pg.edges.map(e=>{const r=C.edgeRelationship(pg,e);return r?{...e,source:r.parent,target:r.child}:null}).filter(Boolean)},out=autoLayout(model,group);out.edges=C.clone(pg.edges);for(let i=0;i<out.nodes.length;i++)if(pg.nodes[i].editLocked)out.nodes[i]=C.clone(pg.nodes[i]);return out;};
 })(Core);
-/* A duplicated subgraph owns its combs and symmetry constraints. A partial
-   comb with one copied connection becomes an independent connection. */
-Core.duplicateSelection=function(pg,selection){
- const out=Core.clone(pg),wanted=new Set(selection),copies=pg.nodes.filter(n=>wanted.has(n.id)).map(Core.clone),ids=new Map(copies.map(n=>[n.id,Core.uid('node')])),edgeIds=new Map(),busIds=new Map(),byId=new Map(pg.nodes.map(n=>[n.id,n]));
- const effective=(n,seen=new Set())=>{if(!n||seen.has(n.id))return {x:0,y:0};seen.add(n.id);const host=byId.get(n.anchorId);if(host){const p=effective(host,seen);return {x:p.x+(n.anchorX||0),y:p.y+(n.anchorY||0)};}return {x:n.x+(n.offsetX||0),y:n.y+(n.offsetY||0)};};
- for(const cp of copies){const old=cp.id;cp.id=ids.get(old);if(Array.isArray(cp.relativeExcluded))cp.relativeExcluded=cp.relativeExcluded.filter(id=>ids.has(id)).map(id=>ids.get(id));if(ids.has(cp.anchorId))cp.anchorId=ids.get(cp.anchorId);else{if(cp.anchorId){const visible=effective(byId.get(old));cp.x=visible.x;cp.y=visible.y;cp.offsetX=cp.offsetY=0;}cp.anchorId=null;}cp.offsetX=(cp.offsetX||0)+38;cp.offsetY=(cp.offsetY||0)+38;out.nodes.push(cp);out.groups?.forEach(g=>{if(g.members.includes(old))g.members.push(cp.id);});}
- for(const cp of copies)if(cp.type==='label')cp.labelMembers=(cp.labelMembers||[]).filter(id=>ids.has(id)).map(id=>ids.get(id));
- const edges=pg.edges.filter(e=>ids.has(e.source)&&ids.has(e.target)).map(e=>{const id=Core.uid('edge');edgeIds.set(e.id,id);return {...Core.clone(e),id,source:ids.get(e.source),target:ids.get(e.target)};});
- for(const bus of pg.buses||[]){const members=edges.filter(e=>e.bus===bus.id);if(members.length<2)continue;const copy=Core.clone(bus);copy.id=Core.uid('bus');if(ids.has(bus.hub))copy.hub=ids.get(bus.hub);else{delete copy.hub;copy.mode='free';}if(copy.mode==='free'&&Number.isFinite(copy.axis))copy.axis+=38;busIds.set(bus.id,copy.id);(out.buses||=[]).push(copy);}
- for(const e of edges){if(busIds.has(e.bus))e.bus=busIds.get(e.bus);else delete e.bus;}out.edges.push(...edges);
- for(const set of pg.symmetrySets||[]){const members=(set.edges||[]).filter(id=>edgeIds.has(id)).map(id=>edgeIds.get(id));if(members.length>=2)(out.symmetrySets||=[]).push({...Core.clone(set),id:Core.uid('symmetry'),edges:members});}
- return {page:out,ids:copies.map(n=>n.id)};
+Core.captureSelection=function(pg,selection,drawingIds=[]){
+ const wanted=new Set(selection),selectedDrawings=new Set(drawingIds);
+ const nodes=pg.nodes.filter(n=>wanted.has(n.id)).map(Core.clone);
+ const drawings=(pg.drawings||[]).filter(d=>selectedDrawings.has(d.id)).map(Core.clone);
+ const edges=pg.edges.filter(e=>wanted.has(e.source)&&wanted.has(e.target));
+ const edgeIds=new Set(edges.map(e=>e.id));
+ const busIds=new Set(edges.map(e=>e.bus));
+ const positions=Core.anchorPositions(pg);
+ const boxes=[];
+ for(const n of nodes){
+  const {x,y}=positions.get(n.id);
+  boxes.push({x,y,w:n.w,h:n.h});
+  if(n.anchorId&&!wanted.has(n.anchorId))Object.assign(n,{x,y,anchorId:null,offsetX:0,offsetY:0});
+ }
+ for(const d of drawings){
+  const host=positions.get(d.anchor);
+  const points=d.points.map(p=>({x:p.x+(host?.x||0),y:p.y+(host?.y||0)}));
+  if(points.length){
+   let left=Infinity,top=Infinity,right=-Infinity,bottom=-Infinity;
+   for(const p of points){left=Math.min(left,p.x);top=Math.min(top,p.y);right=Math.max(right,p.x);bottom=Math.max(bottom,p.y);}
+   boxes.push({x:left,y:top,w:right-left,h:bottom-top});
+  }
+  if(d.anchor&&!wanted.has(d.anchor))Object.assign(d,{anchor:null,points});
+ }
+ return {sourcePage:pg.id,nodes,drawings,edges:Core.clone(edges),bounds:Core.bounds(boxes),
+  buses:Core.clone((pg.buses||[]).filter(b=>busIds.has(b.id))),
+  symmetrySets:Core.clone((pg.symmetrySets||[]).filter(set=>set.edges.some(id=>edgeIds.has(id))))};
 };
+Core.insertSelection=function(pg,fragment,{dx=38,dy=38}={}){
+ const out=Core.clone(pg),nodes=Core.clone(fragment.nodes),drawings=Core.clone(fragment.drawings);
+ const ids=new Map(nodes.map(n=>[n.id,Core.uid('node')])),edgeIds=new Map(),busIds=new Map();
+ const remap=refs=>(refs||[]).filter(id=>ids.has(id)).map(id=>ids.get(id));
+ for(const n of nodes){
+  const old=n.id;n.id=ids.get(old);
+  if(Array.isArray(n.relativeExcluded))n.relativeExcluded=remap(n.relativeExcluded);
+  if(n.type==='label')n.labelMembers=remap(n.labelMembers);
+  n.anchorId=ids.get(n.anchorId)||null;
+  n.offsetX=(n.offsetX||0)+dx;n.offsetY=(n.offsetY||0)+dy;
+  if(pg.id!==fragment.sourcePage||!out.groups?.some(g=>g.id===n.group))n.group=null;
+  if(pg.id===fragment.sourcePage)out.groups?.forEach(g=>{if(g.members.includes(old))g.members.push(n.id);});
+ }
+ out.nodes.push(...nodes);
+ const edges=fragment.edges.map(e=>{
+  const id=Core.uid('edge');edgeIds.set(e.id,id);
+  return {...Core.clone(e),id,source:ids.get(e.source),target:ids.get(e.target)};
+ });
+ for(const bus of fragment.buses){
+  if(edges.filter(e=>e.bus===bus.id).length<2)continue;
+  const b={...Core.clone(bus),id:Core.uid('bus')};
+  if(ids.has(b.hub))b.hub=ids.get(b.hub);else{delete b.hub;b.mode='free';}
+  if(b.mode==='free'&&Number.isFinite(b.axis))b.axis+=b.orientation==='horizontal'?dy:dx;
+  busIds.set(bus.id,b.id);(out.buses||=[]).push(b);
+ }
+ for(const e of edges){if(busIds.has(e.bus))e.bus=busIds.get(e.bus);else delete e.bus;}
+ out.edges.push(...edges);
+ for(const set of fragment.symmetrySets){
+  const edges=set.edges.filter(id=>edgeIds.has(id)).map(id=>edgeIds.get(id));
+  if(edges.length>=2)(out.symmetrySets||=[]).push({...Core.clone(set),id:Core.uid('symmetry'),edges});
+ }
+ for(const d of drawings){
+  d.id=Core.uid('stroke');d.anchor=ids.get(d.anchor)||null;
+  if(!d.anchor)d.points=d.points.map(p=>({x:p.x+dx,y:p.y+dy}));
+ }
+ if(drawings.length)(out.drawings||=[]).push(...drawings);
+ return {page:out,ids:nodes.map(n=>n.id),drawingIds:drawings.map(d=>d.id)};
+};
+Core.duplicateSelection=(pg,selection)=>Core.insertSelection(pg,Core.captureSelection(pg,selection));
 /* Routes belonging to a non-crossing symmetry constraint share a routing
    context. Independent row links must not silently become one overlapping
    spine, and a long connector must avoid every visible workflow block. */

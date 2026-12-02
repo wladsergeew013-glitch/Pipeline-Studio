@@ -71,6 +71,23 @@ const deferred=()=>{let resolve;const promise=new Promise(r=>resolve=r);return {
   const original=C.clone(pg);for(const selected of [['a','b','c','d'],['a','b','c']]){const {page:out,ids}=C.duplicateSelection(pg,selected),copied=out.edges.filter(e=>ids.includes(e.source));assert.equal(out.buses.length,2);assert(copied.every(e=>e.bus===out.buses[1].id&&e.bus!=='bus'));assert(ids.includes(out.buses[1].hub));assert.equal(out.symmetrySets.length,2);assert(out.symmetrySets[1].edges.every(id=>copied.some(e=>e.id===id)));}
   const {page:partial,ids}=C.duplicateSelection(pg,['a','b']);assert.equal(partial.buses.length,1);assert.equal(partial.edges.find(e=>ids.includes(e.source)).bus,undefined);assert.deepEqual(pg,original);
  });
+ await test('Copies on another sheet retain remapped anchors and detach elements whose host was omitted',()=>{
+  const source=page([node('host',100,200),node('image',0,0,{type:'image',anchorId:'host',anchorX:15,anchorY:25}),node('label',40,100,{type:'label',labelMembers:['host','image']})],[],{
+   drawings:[{id:'ink',anchor:'host',points:[{x:10,y:15},{x:20,y:25}]}]
+  });
+  const target=C.createPage('Destination'),delta={dx:180,dy:-40};
+  const full=C.insertSelection(target,C.captureSelection(source,['host','image','label'],['ink']),delta);
+  assert.equal(full.page.nodes[1].anchorId,full.ids[0]);
+  assert.deepEqual(full.page.nodes[2].labelMembers,full.ids.slice(0,2));
+  assert.equal(full.page.drawings[0].anchor,full.ids[0]);
+  assert.notEqual(full.drawingIds[0],'ink');
+  const detached=C.insertSelection(target,C.captureSelection(source,['image'],['ink']),delta);
+  assert.equal(detached.page.nodes[0].anchorId,null);
+  assert.deepEqual(C.anchorPositions(detached.page).get(detached.ids[0]),{x:295,y:185});
+  assert.deepEqual(detached.page.drawings[0].points,[{x:290,y:175},{x:300,y:185}]);
+  assert.equal(source.nodes[1].anchorId,'host');
+  assert.equal(source.drawings[0].anchor,'host');
+ });
  await test('Deleting an image owner preserves protected image and its anchor',async()=>{
   const pg=page([node('parent',300,400),node('image',0,0,{type:'image',anchorId:'parent',anchorX:10,anchorY:10,editLocked:true})]);
   const out=C.deleteSelection(pg,{node:['parent','image']});assert(out.nodes.some(n=>n.id==='parent'));assert.equal(out.nodes.find(n=>n.id==='image').anchorId,'parent');assert.deepEqual(C.display(out,new Set(),false).nodes,C.display(pg,new Set(),false).nodes);
