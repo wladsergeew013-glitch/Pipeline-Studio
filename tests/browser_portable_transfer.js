@@ -18,7 +18,11 @@ const fixture = fs.mkdtempSync(path.join(root, 'qa/portable-transfer-'));
 const runtimeFixture = fs.mkdtempSync(path.join(os.tmpdir(), 'pipeline-portable-runtime-'));
 const delivery = path.join(fixture, 'Другой компьютер', 'dist');
 fs.mkdirSync(delivery, { recursive: true });
-execFileSync('tar.exe', ['-xf', original, '-C', delivery], { timeout: 180000, windowsHide: true });
+execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
+  'Expand-Archive -LiteralPath $env:STUDIO_TEST_ARCHIVE -DestinationPath $env:STUDIO_TEST_DELIVERY -ErrorAction Stop'], {
+  env: { ...process.env, STUDIO_TEST_ARCHIVE: original, STUDIO_TEST_DELIVERY: delivery },
+  timeout: 180000, windowsHide: true
+});
 const exe = path.join(delivery, 'Pipeline Studio.exe');
 const samples = path.join(root, 'documents');
 const officeName = fs.readdirSync(samples).find(name => name.startsWith('02 ') && name.endsWith('.docx'));
