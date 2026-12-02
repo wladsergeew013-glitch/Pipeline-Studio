@@ -15,20 +15,58 @@ const dispatchOriginal=(uri,env)=>{
 (async()=>{const env={...process.env};delete env.ELECTRON_RUN_AS_NODE;const app=await pw._electron.launch({executablePath:exe,args:['--studio-test-profile',profile,'--studio-no-register'],env,timeout:60000}),p=await app.firstWindow();const publicShot=async(locator,target)=>{await p.evaluate(base=>{window.studioShotText=[];const walker=document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT);let n;while(n=walker.nextNode())if(n.nodeValue.includes(base)){window.studioShotText.push([n,n.nodeValue]);n.nodeValue=n.nodeValue.replaceAll(base,'C:\\Pipeline Studio\\documents')}},base);try{await locator.screenshot({path:target})}finally{await p.evaluate(()=>{for(const [n,value] of window.studioShotText)n.nodeValue=value;delete window.studioShotText})}};let downloads=0;p.on('pageerror',e=>errors.push(e.message));p.on('download',()=>downloads++);p.on('request',r=>{if(r.url().startsWith('http://127.0.0.1'))requests.push(r.url())});
 try{
  fs.mkdirSync(imageDir,{recursive:true});await p.waitForSelector('#home-open');check('Actual packaged application starts the '+version+' editor',await p.locator('.version-tag').innerText()===version);check('Renderer has isolated native API without Node access',await p.evaluate(platform=>typeof STUDIO_DESKTOP.call==='function'&&STUDIO_DESKTOP.platform===platform&&typeof require==='undefined'&&typeof process==='undefined'&&!window.STUDIO_NATIVE,process.platform));
+ await p.locator('#home-settings').click();
+ const settings=p.getByRole('dialog',{name:'Настройки'});
+ await settings.waitFor();
+ check('The viewer settings use a single close control',await settings.locator('[data-close]').count()===1&&await settings.getByRole('button',{name:'Отмена',exact:true}).count()===0);
+ await settings.locator('[data-close]').click();
  await app.evaluate(({dialog,shell},{source,files})=>{global.studioQA={queue:[source,...files],opened:[]};dialog.showOpenDialog=async()=>{const next=global.studioQA.queue.shift();return next?{canceled:false,filePaths:[next]}:{canceled:true,filePaths:[]}};shell.openPath=async p=>{global.studioQA.opened.push({p,folder:false});return ''};shell.showItemInFolder=p=>global.studioQA.opened.push({p,folder:true});},{source,files});
  await p.locator('#home-open').click();await p.waitForSelector('#stage');check('Desktop import records exact authoring HTML and keeps it editable',await p.evaluate(()=>!Studio.state.readOnly&&!!Studio.document.nativeDigest&&Studio.document.nativePath)===source);
  await p.evaluate(()=>Studio.registry('block'));const ids=[];for(const file of files){await p.locator('#material-new-link').click();await p.locator('#mat-file-pick').click();await p.waitForFunction(()=>!document.querySelector('#mat-save').disabled);assert.equal(await p.locator('#mat-file-path').innerText(),file);await p.locator('#mat-save').click();await p.waitForSelector('#registry-body');ids.push(await p.evaluate(name=>Studio.state.project.materials.find(m=>m.filename===name).id,path.basename(file)));}check('All six file types save real paths and app links automatically',await p.evaluate(()=>Studio.state.project.materials.length===6&&Studio.state.project.materials.every(m=>m.nativePath&&m.nativeOpenURL.startsWith('pipelinestudio://open?')&&!m.asset)));check('Desktop attaches originals without blob copies',await p.evaluate(()=>Studio.document.urls.size===0&&Studio.document.sessionFiles.size===0));
  await p.locator('#material-check').click();await p.waitForFunction(()=>!document.querySelector('#material-check').disabled);check('Desktop verifies availability inline without any host',await p.locator('.state-ok').count()===6&&requests.length===0);
  check('The portable application includes a LibreOffice converter',await p.evaluate(async()=>(await STUDIO_DESKTOP.call('office-viewer-settings')).previewBundled));
  const office=ids.slice(1,4),previewURLs=[];
+ const format=p.locator('[data-registry-filter=format]'),search=p.locator('#registry-search');
  for(const [index,id] of office.entries()){
   const original=files[index+1],before=fs.readFileSync(original);
+  if(index===0){await format.selectOption('doc');await search.fill('Word');}
   await p.locator('[data-mopen="'+id+'"]').click();
   const viewer=p.locator('.office-preview-dialog');await viewer.waitFor();
   await viewer.locator('iframe').waitFor({timeout:95000});
   const url=await viewer.locator('iframe').getAttribute('src');previewURLs.push(url);
   check('Bundled LibreOffice generates a real PDF for '+path.extname(original),fs.readFileSync(fileURLToPath(url)).subarray(0,5).toString()==='%PDF-'&&fs.readFileSync(original).equals(before));
+  if(index===0){
+   const initial=await viewer.boundingBox(),grip=await viewer.locator('.dialog-size-grip').boundingBox();
+   check('Word preview fills the window and gives the page all space below the header',await viewer.evaluate(dialog=>{
+    const frame=dialog.querySelector('iframe').getBoundingClientRect(),box=dialog.getBoundingClientRect();
+    const header=dialog.querySelector('.modal-head').getBoundingClientRect();
+    const close=dialog.querySelector('[data-close]').getBoundingClientRect();
+    return box.width>=innerWidth-18&&box.height>=innerHeight-18&&frame.width>=box.width-2&&
+     Math.abs(frame.top-header.bottom)<=1&&Math.abs(frame.bottom-box.bottom)<=1&&close.width>=40&&close.height>=40;
+   }));
+   const x=grip.x+grip.width/2,y=grip.y+grip.height/2;
+   await p.mouse.move(x,y);await p.mouse.down();await p.mouse.move(x-100,y-70,{steps:6});await p.mouse.up();
+   const resized=await viewer.boundingBox();
+   await p.locator('.modal-overlay').click({position:{x:4,y:4}});
+   const frame=viewer.locator('iframe'),frameBox=await frame.boundingBox(),afterClick=await viewer.boundingBox();
+   check('Word preview stays open and fits its smaller window after resize and an outside click',
+    Math.abs(resized.width-initial.width+100)<=2&&Math.abs(resized.height-initial.height+70)<=2&&afterClick.width===resized.width&&
+    Math.abs(frameBox.width-resized.width)<=2&&Math.abs(frameBox.y+frameBox.height-resized.y-resized.height)<=2&&await frame.getAttribute('src')===url);
+   const nextGrip=await viewer.locator('.dialog-size-grip').boundingBox();
+   await p.mouse.move(nextGrip.x+8,nextGrip.y+8);await p.mouse.down();
+   await p.mouse.move(nextGrip.x+8-(resized.width-500),nextGrip.y+8,{steps:6});await p.mouse.up();
+   check('The preview commands wrap below the title and close button in a narrow dialog',await viewer.evaluate(dialog=>{
+    const actions=dialog.querySelector('.preview-actions').getBoundingClientRect();
+    const close=dialog.querySelector('[data-close]').getBoundingClientRect();
+    const box=dialog.getBoundingClientRect();
+    return box.width<=502&&actions.top>=close.bottom&&actions.left>=box.left&&actions.right<=box.right;
+   }));
+  }
   await viewer.getByRole('button',{name:'Открыть оригинал'}).click();await p.locator('#office-preview-back').click();
+  if(index===0){
+   check('Returning from a preview restores the selected resource filters and search',await format.inputValue()==='doc'&&await search.inputValue()==='Word');
+   await p.locator('#registry-reset').click();
+  }
  }
  const opened=await app.evaluate(()=>global.studioQA.opened);
  check('Office previews retain the command that opens each exact original',opened.length===3&&opened.every((e,i)=>e.p===files[i+1])&&downloads===0);
@@ -45,7 +83,9 @@ try{
  await p.locator('[data-mopen="'+ids[5]+'"]').click();await p.waitForFunction(()=>document.querySelector('.viewer-img')?.naturalWidth===1280);check('Desktop image loads directly at original dimensions',await p.locator('.viewer-img').getAttribute('src').then(s=>s.startsWith('file:')));await p.locator('[data-close]').click();
  const moved=path.join(base,'Moved.png');fs.renameSync(files[5],moved);await p.locator('#material-check').click();await p.waitForFunction(()=>!document.querySelector('#material-check').disabled);check('Desktop detects moved original after viewing it',await p.locator('[data-registry-id="'+ids[5]+'"].source-missing').count()===1);await app.evaluate((_,moved)=>global.studioQA.queue.push(moved),moved);await p.locator('[data-mreplace="'+ids[5]+'"]').click();await p.locator('#mat-file-pick').click();await p.waitForFunction(()=>document.querySelector('#mat-file-path').textContent.endsWith('Moved.png'));await p.locator('#mat-save').click();check('Desktop replacement preserves ID and attachments',await p.evaluate(id=>Studio.state.project.pages[0].nodes[0].materials.includes(id)&&Studio.state.project.materials.find(m=>m.id===id).nativePath.endsWith('Moved.png'),ids[5]));
  await p.locator('#registry-search').fill('Word');await p.locator('[data-medit]').click();await p.keyboard.press('Escape');check('Desktop source editor returns to filtered materials',await p.locator('#registry-search').inputValue()==='Word');await p.locator('#registry-search').fill('');await p.locator('.modal-overlay').click({position:{x:4,y:4}});check('Desktop materials remain open after outside click',await p.locator('#registry-body').isVisible());await publicShot(p.locator('.modal'),path.join(imageDir,'materials.png'));await p.locator('[data-close]').click();
+ await p.locator('#nodes [data-source-grip=block]').focus();await p.keyboard.press('Shift+ArrowDown');
  await p.keyboard.press('Control+s');await p.waitForFunction(()=>!Studio.state.fileDirty);const html=fs.readFileSync(source,'utf8'),saved=JSON.parse(html.match(/<script id="pipeline-document" type="application\/json">(.*?)<\/script>/s)[1]);check('Desktop saves real HTML with full paths and signed app links',saved.materials.every(m=>m.nativePath&&m.nativeOpenURL.startsWith('pipelinestudio://'))&&!html.includes('window.STUDIO_NATIVE='));
+ check('Desktop saves the moved source badge in the authoring HTML',!!saved.pages[0].nodes[0].materialBadgePosition&&await p.locator('#nodes [data-node=block] .material-badges.is-floating').isVisible());
  const before=(await app.evaluate(()=>global.studioQA.opened)).length,uri=saved.materials.find(m=>m.id===ids[1]).nativeOpenURL;dispatchOriginal(uri,env);await p.waitForTimeout(150);check('A second launch opens signed original in the running app',(await app.evaluate(()=>global.studioQA.opened)).length===before+1);
  const viewer=await pw.chromium.launch(launchOptions),htmlPage=await viewer.newPage();htmlPage.on('pageerror',e=>errors.push(e.message));try{await htmlPage.goto(require('url').pathToFileURL(source).href);await htmlPage.waitForSelector('#stage');await htmlPage.evaluate(()=>{window.studioFolderLaunch='';window.open=url=>{window.studioFolderLaunch=url;return null};Studio.registry()});await htmlPage.locator('[data-material-action=location][data-material-id="'+ids[5]+'"]').click();check('Saved HTML offers the same Explorer command without a folder picker',await htmlPage.locator('[data-location-native]').innerText()===(process.platform==='linux'?'Показать в папке':'Показать в Проводнике')&&await htmlPage.locator('[data-location-list]').count()===0);await htmlPage.locator('[data-location-native]').click();const launch=await htmlPage.evaluate(()=>window.studioFolderLaunch);assert.equal(new URL(launch).searchParams.get('action'),'folder');dispatchOriginal(launch,env);await p.waitForTimeout(150);check('Saved HTML Explorer link dispatches the exact original to the desktop',await app.evaluate((_,moved)=>global.studioQA.opened.some(e=>e.folder&&e.p===moved),moved));}finally{await viewer.close()}
  await app.evaluate(({shell})=>{global.studioQA.urls=[];shell.openExternal=async u=>global.studioQA.urls.push(u)});await p.evaluate(()=>{Studio.change(()=>Studio.state.project.materials.push({id:'website',kind:'link',title:'Внешний сайт',url:'https://example.invalid/studio-test'}));Studio.registry()});await p.locator('[data-mopen="website"]').click();check('Desktop website links open in the system browser',await app.evaluate(()=>global.studioQA.urls.includes('https://example.invalid/studio-test')));await p.locator('[data-close]').click();

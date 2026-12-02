@@ -97,6 +97,8 @@ jobs:
           test "$(gh release view "$RELEASE_TAG" --json isDraft --jq .isDraft)" = true
           git archive --format=zip --prefix="Pipeline-Studio-$version/" HEAD -o "release-assets/Pipeline-Studio-$version-source.zip"
           cp Pipeline-Studio.html "release-assets/Pipeline-Studio-$version.html"
+          python3 tools/build_block_sdk.py
+          cp "desktop/dist/sdk/Pipeline-Studio-Block-SDK-$version.zip" release-assets/
           cd release-assets
-          sha256sum "Pipeline-Studio-$version-windows-x64.zip" "Pipeline-Studio-$version-linux-x64.tar.gz" "Pipeline-Studio-$version.html" "Pipeline-Studio-$version-source.zip" > SHA256SUMS.txt
-          gh release upload "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" "Pipeline-Studio-$version-windows-x64.zip" "Pipeline-Studio-$version-linux-x64.tar.gz" "Pipeline-Studio-$version.html" "Pipeline-Studio-$version-source.zip" SHA256SUMS.txt
+          sha256sum "Pipeline-Studio-$version-windows-x64.zip" "Pipeline-Studio-$version-linux-x64.tar.gz" "Pipeline-Studio-$version.html" "Pipeline-Studio-$version-source.zip" "Pipeline-Studio-Block-SDK-$version.zip" > SHA256SUMS.txt
+          gh release upload "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" "Pipeline-Studio-$version-windows-x64.zip" "Pipeline-Studio-$version-linux-x64.tar.gz" "Pipeline-Studio-$version.html" "Pipeline-Studio-$version-source.zip" "Pipeline-Studio-Block-SDK-$version.zip" SHA256SUMS.txt

@@ -1,0 +1,39 @@
+{
+  "format": "pipeline-studio/block",
+  "version": 1,
+  "id": "ai-request",
+  "name": "Запрос к ИИ",
+  "type": "block",
+  "size": {
+    "width": 236,
+    "height": 96
+  },
+  "outline": [
+    [
+      0.16,
+      0
+    ],
+    [
+      1,
+      0
+    ],
+    [
+      1,
+      1
+    ],
+    [
+      0.16,
+      1
+    ],
+    [
+      0,
+      0.5
+    ]
+  ],
+  "text": "Запрос к ИИ",
+  "style": {
+    "fill": "#edf0ff",
+    "stroke": "#7478d4",
+    "color": "#29316b"
+  }
+}

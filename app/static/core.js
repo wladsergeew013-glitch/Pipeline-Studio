@@ -400,6 +400,15 @@ function collapseState(pg,collapsed=new Set()){
  const queue=[...visible];for(let i=0;i<queue.length;i++){const id=queue[i];if(rootSet.has(id))continue;for(const next of g.adj.get(id)||[])if(!visible.has(next)){visible.add(next);queue.push(next);}}
  const hidden=new Set(pg.nodes.filter(n=>!visible.has(n.id)).map(n=>n.id)),active=roots.filter(id=>visible.has(id)),owner=new Map(),owners=new Map();
  for(const r of active)for(const id of sets.get(r))if(hidden.has(id)){if(!owners.has(id))owners.set(id,[]);owners.get(id).push(r);if(!owner.has(id))owner.set(id,r);}
+ const labels=pg.nodes.filter(n=>n.type==='label'&&collapsed.has(n.id)).map(n=>[n.id,C.labelMemberIds(pg,n.id)]).filter(([,ids])=>ids.size);
+ for(const [id,members] of labels){
+  if(hidden.has(id)||labels.some(([other,ids])=>other!==id&&ids.has(id)&&!hidden.has(other)))continue;
+  active.push(id);sets.set(id,members);
+  for(const member of members){visible.delete(member);hidden.add(member);owner.set(member,id);owners.set(member,[id]);}
+ }
+ if(labels.length)for(const [id,parent] of owner){
+  let root=parent;const seen=new Set([id]);while(owner.has(root)&&!seen.has(root)){seen.add(root);root=owner.get(root);}owner.set(id,root);
+ }
  return {visible,hidden,owner,owners,sets,roots:active,graph:g};
 }
 const intersects=(a,b,gap=0)=>a.x<b.x+b.w+gap&&a.x+a.w+gap>b.x&&a.y<b.y+b.h+gap&&a.y+a.h+gap>b.y;
@@ -438,7 +447,7 @@ function spaceBranches(pg,nodes,compact,options={}){
  const raw=new Map(pg.nodes.map(n=>[n.id,effective(n)])),shown=new Map(nodes.map(n=>[n.id,n])),offsets=new Map(pg.nodes.map(n=>[n.id,{x:0,y:0}]));
  const conflicts=[];if(options.autoSpace===false&&!compact)return {offsets,conflicts,units:[]};
  const units=layoutUnits(pg),gap=Number.isFinite(options.branchGap)?Math.max(24,options.branchGap):64;
- const annotation=n=>n.type==='comment'||n.type==='note'&&!n.flowNode;const forkOffsets=new Map(),g=graph(pg);const locked=nodes.filter(n=>n.locked&&!n.anchorId&&!annotation(n));const placed=[...locked];
+ const annotation=n=>n.type==='label'||n.type==='comment'||n.type==='note'&&!n.flowNode;const forkOffsets=new Map(),g=graph(pg);const locked=nodes.filter(n=>n.locked&&!n.anchorId&&!annotation(n));const placed=[...locked];
  function packForks(list){
   if(!compact||!options.hidden?.size)return;
   const local=new Set(list.map(n=>n.id));
@@ -507,6 +516,7 @@ function display(pg,collapsed=new Set(),compact=true,folded=new Set(),options={}
  for(const n of pg.nodes){if(state.hidden.has(n.id)){map.set(n.id,state.owner.get(n.id));continue;}
   const v=effective(n);if(n.table){v.h=folded.has(n.id)?74+(C.tableMetrics(v).footer||0):C.tableMetrics(v).total;v.tableFolded=folded.has(n.id);}
   const ds=state.sets.get(n.id)||new Set();v.hiddenCount=[...ds].filter(id=>state.hidden.has(id)).length;v.sharedVisibleCount=[...ds].filter(id=>state.visible.has(id)).length;
+  if(v.type==='label'&&v.hiddenCount){v._labelCollapsed=true;v.w=Math.min(v.w,260);v.h=Math.min(v.h,56);}
   nodes.push(v);map.set(n.id,n.id);
  }
  const layout=spaceBranches(pg,nodes,compact,{...options,hidden:state.hidden});
@@ -521,7 +531,7 @@ function display(pg,collapsed=new Set(),compact=true,folded=new Set(),options={}
    const key=proxy?JSON.stringify([source,target,sourcePort||'right',targetPort||'left',e.arrowStart===true,e.arrow!==false,e.dashed===true,e.flow===false,C.edgeCaptionKey(e,pg.nodes.find(n=>n.id===e.source))]):'edge:'+e.id;
    if(dedupe.has(key)){const out=dedupe.get(key);out.count++;out.originalIds.push(e.id);continue;}
    const out={...e,source,target,sourcePort,targetPort,proxy,count:1,originalIds:[e.id]};
-   if(proxy){delete out.waypoints;delete out.points;delete out.bus;}edges.push(out);dedupe.set(key,out);
+  if(proxy){delete out.waypoints;delete out.points;delete out.bus;delete out.manualRoute;delete out.manualRouteMode;}edges.push(out);dedupe.set(key,out);
  }
  return {nodes,edges,frames:[],map,hidden:state.hidden,hiddenOwner:state.owner,collapseState:state,buses:pg.buses||[],layoutOffsets:layout.offsets,layoutConflicts:layout.conflicts,units:layout.units};
 }
@@ -612,8 +622,11 @@ const nodeOutlines=Object.freeze({
  hexagon:[[.22,0],[.78,0],[1,.5],[.78,1],[.22,1],[0,.5]],
  parallelogram:[[.22,0],[1,0],[.78,1],[0,1]]
 });
-function nodeOutline(n){return !n.table&&Object.hasOwn(nodeOutlines,n.shape)?nodeOutlines[n.shape]:null;}
-function shapePort(n,p,outline){
+function nodeOutline(n){
+ if(n.table)return null;
+ return C.customBlockData(n)?.definition.outline||(Object.hasOwn(nodeOutlines,n.shape)?nodeOutlines[n.shape]:null);
+}
+function shapePort(n,p,outline,custom){
  const horizontal=p.side==='left'||p.side==='right',along=horizontal?'y':'x',across=horizontal?'x':'y';
  const low=p.side==='left'||p.side==='top';
  if(outline==='circle'||outline==='oval'){
@@ -627,7 +640,13 @@ function shapePort(n,p,outline){
   return;
  }
  if(!Array.isArray(outline))return;
- const u=horizontal?1:0,v=1-u,t=p[along],hits=[];
+ const u=horizontal?1:0,v=1-u,hits=[];
+ if(custom){
+  const override=p.id===p.side&&!p.customPosition?custom.definition.ports?.[p.side]:undefined;
+  const [min,max]=custom.bounds[u];
+  p[along]=Math.max(min,Math.min(max,override??p[along]));
+ }
+ const t=p[along];
  for(const [i,a] of outline.entries()){
   const b=outline[(i+1)%outline.length];
   if(t<Math.min(a[u],b[u])||t>Math.max(a[u],b[u]))continue;
@@ -653,8 +672,8 @@ function ports(n){
    }
   }
  }
- const outline=nodeOutline(n);
- if(outline)for(const p of ps)shapePort(n,p,outline);
+ const outline=nodeOutline(n),custom=C.customBlockData(n);
+ if(outline)for(const p of ps)shapePort(n,p,outline,custom);
  else if(n.type==='decision')for(const p of ps){
   if(p.side==='left')p.x=Math.abs(2*p.y-1)/2;
   if(p.side==='right')p.x=1-Math.abs(2*p.y-1)/2;
@@ -675,7 +694,7 @@ function visiblePorts(n,edges=[]){
 }
 function components(pg){const map=new Map(pg.nodes.map(n=>[n.id,[]]));
  const link=(a,b)=>{if(map.has(a)&&map.has(b)){map.get(a).push(b);map.get(b).push(a);}};
- for(const e of pg.edges)link(e.source,e.target);for(const n of pg.nodes)if(n.anchorId)link(n.id,n.anchorId);
+ for(const e of pg.edges)link(e.source,e.target);for(const n of pg.nodes){if(n.anchorId)link(n.id,n.anchorId);if(n.type==='label'&&Array.isArray(n.labelMembers))for(const id of n.labelMembers)link(n.id,id);}
  const seen=new Set(),out=[];for(const n of pg.nodes){if(seen.has(n.id))continue;const q=[n.id],ids=new Set();while(q.length){const id=q.pop();if(seen.has(id))continue;seen.add(id);ids.add(id);q.push(...map.get(id));}out.push(ids);}return out;
 }
 function display(pg,folds=new Set(),compact=true,folded=new Set(),options={}){
@@ -1347,7 +1366,7 @@ Core.deleteSelection=function(pg,selection){
  for(const b of pg.buses||[])if(b.editLocked){buses.delete(b.id);for(const e of pg.edges.filter(e=>e.bus===b.id)){edges.delete(e.id);keep(e.source);keep(e.target);}}
  for(const id of required)nodes.delete(id);
  let added=true;while(added){added=false;for(const n of pg.nodes)if(n.anchorId&&nodes.has(n.anchorId)&&!nodes.has(n.id)&&!required.has(n.id)){nodes.add(n.id);added=true;}}
- const out=Core.clone(pg);out.nodes=out.nodes.filter(n=>!nodes.has(n.id));out.edges=out.edges.filter(e=>!edges.has(e.id)&&!nodes.has(e.source)&&!nodes.has(e.target));out.drawings=(out.drawings||[]).filter(d=>!drawings.has(d.id)&&!nodes.has(d.anchor));out.groups?.forEach(g=>g.members=g.members.filter(id=>!nodes.has(id)));out.buses=(out.buses||[]).filter(b=>!buses.has(b.id));for(const e of out.edges)if(buses.has(e.bus))delete e.bus;Core.cleanBuses(out,pg);return JSON.stringify(out)===JSON.stringify(pg)?pg:out;
+ const out=Core.clone(pg);out.nodes=out.nodes.filter(n=>!nodes.has(n.id));for(const n of out.nodes)if(n.type==='label'&&n.labelMembers)n.labelMembers=n.labelMembers.filter(id=>!nodes.has(id));out.edges=out.edges.filter(e=>!edges.has(e.id)&&!nodes.has(e.source)&&!nodes.has(e.target));out.drawings=(out.drawings||[]).filter(d=>!drawings.has(d.id)&&!nodes.has(d.anchor));out.groups?.forEach(g=>g.members=g.members.filter(id=>!nodes.has(id)));out.buses=(out.buses||[]).filter(b=>!buses.has(b.id));for(const e of out.edges)if(buses.has(e.bus))delete e.bus;Core.cleanBuses(out,pg);return JSON.stringify(out)===JSON.stringify(pg)?pg:out;
 };
 
 (function(C){const arrange=C.arrange,autoLayout=C.autoLayout;
@@ -1360,6 +1379,7 @@ Core.duplicateSelection=function(pg,selection){
  const out=Core.clone(pg),wanted=new Set(selection),copies=pg.nodes.filter(n=>wanted.has(n.id)).map(Core.clone),ids=new Map(copies.map(n=>[n.id,Core.uid('node')])),edgeIds=new Map(),busIds=new Map(),byId=new Map(pg.nodes.map(n=>[n.id,n]));
  const effective=(n,seen=new Set())=>{if(!n||seen.has(n.id))return {x:0,y:0};seen.add(n.id);const host=byId.get(n.anchorId);if(host){const p=effective(host,seen);return {x:p.x+(n.anchorX||0),y:p.y+(n.anchorY||0)};}return {x:n.x+(n.offsetX||0),y:n.y+(n.offsetY||0)};};
  for(const cp of copies){const old=cp.id;cp.id=ids.get(old);if(Array.isArray(cp.relativeExcluded))cp.relativeExcluded=cp.relativeExcluded.filter(id=>ids.has(id)).map(id=>ids.get(id));if(ids.has(cp.anchorId))cp.anchorId=ids.get(cp.anchorId);else{if(cp.anchorId){const visible=effective(byId.get(old));cp.x=visible.x;cp.y=visible.y;cp.offsetX=cp.offsetY=0;}cp.anchorId=null;}cp.offsetX=(cp.offsetX||0)+38;cp.offsetY=(cp.offsetY||0)+38;out.nodes.push(cp);out.groups?.forEach(g=>{if(g.members.includes(old))g.members.push(cp.id);});}
+ for(const cp of copies)if(cp.type==='label')cp.labelMembers=(cp.labelMembers||[]).filter(id=>ids.has(id)).map(id=>ids.get(id));
  const edges=pg.edges.filter(e=>ids.has(e.source)&&ids.has(e.target)).map(e=>{const id=Core.uid('edge');edgeIds.set(e.id,id);return {...Core.clone(e),id,source:ids.get(e.source),target:ids.get(e.target)};});
  for(const bus of pg.buses||[]){const members=edges.filter(e=>e.bus===bus.id);if(members.length<2)continue;const copy=Core.clone(bus);copy.id=Core.uid('bus');if(ids.has(bus.hub))copy.hub=ids.get(bus.hub);else{delete copy.hub;copy.mode='free';}if(copy.mode==='free'&&Number.isFinite(copy.axis))copy.axis+=38;busIds.set(bus.id,copy.id);(out.buses||=[]).push(copy);}
  for(const e of edges){if(busIds.has(e.bus))e.bus=busIds.get(e.bus);else delete e.bus;}out.edges.push(...edges);
@@ -1377,7 +1397,7 @@ Core.duplicateSelection=function(pg,selection){
  function intersection(a,b,c,d){const av=Math.abs(a.x-b.x)<eps,cv=Math.abs(c.x-d.x)<eps;if(av===cv){const k=av?'y':'x',v=av?'x':'y';if(Math.abs(a[v]-c[v])>eps)return null;const lo=Math.max(Math.min(a[k],b[k]),Math.min(c[k],d[k])),hi=Math.min(Math.max(a[k],b[k]),Math.max(c[k],d[k]));return hi<lo-eps?null:{[v]:a[v],[k]:(lo+hi)/2,overlap:hi-lo>eps};}if(!av)return intersection(c,d,a,b);const p={x:a.x,y:c.y};return p.y>=Math.min(a.y,b.y)-eps&&p.y<=Math.max(a.y,b.y)+eps&&p.x>=Math.min(c.x,d.x)-eps&&p.x<=Math.max(c.x,d.x)+eps?p:null;}
  function avoidRoute(e,ns,peers,lane,strict=false,candidate){
   const a=ns.get(e.source),b=ns.get(e.target),s=C.endpoint(a,e.sourcePort,'right'),t=C.endpoint(b,e.targetPort,'left'),sv=vectors[s.side],tv=vectors[t.side];if(!sv||!tv)return null;
-  const obstacles=[...ns.values()].filter(n=>n.type!=='summary'&&n.anchorId!==a.id&&n.anchorId!==b.id),stub=(pt,vector,own)=>{let length=24;for(const n of obstacles){if(n.id===own)continue;const along=vector.x?'x':'y',across=vector.x?'y':'x',size=vector.x?'w':'h',other=vector.x?'h':'w',direction=vector[along];if(pt[across]>n[across]-.01&&pt[across]<n[across]+n[other]+.01){const distance=direction>0?n[along]-pt[along]:pt[along]-n[along]-n[size];if(distance>=0)length=Math.min(length,Math.max(.25,distance/2));}}return {x:pt.x+vector.x*length,y:pt.y+vector.y*length};},p=stub(s,sv,a.id),q=stub(t,tv,b.id);
+  const obstacles=[...ns.values()].filter(n=>n.type!=='summary'&&n.type!=='label'&&n.anchorId!==a.id&&n.anchorId!==b.id),stub=(pt,vector,own)=>{let length=24;for(const n of obstacles){if(n.id===own)continue;const along=vector.x?'x':'y',across=vector.x?'y':'x',size=vector.x?'w':'h',other=vector.x?'h':'w',direction=vector[along];if(pt[across]>n[across]-.01&&pt[across]<n[across]+n[other]+.01){const distance=direction>0?n[along]-pt[along]:pt[along]-n[along]-n[size];if(distance>=0)length=Math.min(length,Math.max(.25,distance/2));}}return {x:pt.x+vector.x*length,y:pt.y+vector.y*length};},p=stub(s,sv,a.id),q=stub(t,tv,b.id);
   const blocked=(u,v,points)=>obstacles.some(n=>segmentBox(u,v,n))||peers.some(peer=>peer.points.slice(1).some((d,i)=>{const c=peer.points[i],hit=intersection(u,v,c,d);if(!hit)return false;if(points&&commonJunction(points,peer.points,hit))return false;
    const common=[s,t].filter(pt=>same(pt,peer.points[0])||same(pt,peer.points.at(-1)));if(!hit.overlap&&common.some(pt=>same(pt,hit)))return false;
    // The short shared-port lead is an intentional junction, not a crossing.
@@ -1419,7 +1439,7 @@ Core.duplicateSelection=function(pg,selection){
   };return search(0,peers,new Map());
  }
  function bundleRoutes(d){const out=previous(d),ns=new Map(d.nodes.map(n=>[n.id,n]));
-  const obstacles=d.nodes.filter(n=>n.type!=='summary');
+  const obstacles=d.nodes.filter(n=>!['summary','label'].includes(n.type));
   // Moving a branch also changes the corridors of unselected connections.
   // Repair obstructed automatic paths without changing their stored controls.
   for(const e of d.edges){if(e.bus||e.proxy||e.style==='straight'||e.manualRoute?.length||e.waypoints?.length)continue;const old=out.routes.get(e.id);if(old?.points.slice(1).some((v,i)=>obstacles.some(n=>n.id!==e.source&&n.id!==e.target&&segmentBox(old.points[i],v,n)))){const route=avoidRoute(e,ns,[]);if(route){if(e.style==='wire')route.d=C.roundedPath(route.points);out.routes.set(e.id,route);}}}
@@ -1448,7 +1468,7 @@ Core.duplicateSelection=function(pg,selection){
 /* Interactive layout and property transfer. Schema 6 remains backwards compatible. */
 (function(C){
  const previousDisplay=C.display;
- const annotation=n=>n.type==='comment'||n.type==='note'&&!n.flowNode;
+ const annotation=n=>n.type==='label'||n.type==='comment'||n.type==='note'&&!n.flowNode;
  function exclusiveBranches(pg,heads){
   const stops=new Set(heads),counts=new Map(),g=C.graph(pg);
   const branches=heads.map(head=>{const ids=new Set([head]),queue=[head];
@@ -1580,7 +1600,7 @@ Core.duplicateSelection=function(pg,selection){
 
 /* Adaptive views derive from authored coordinates. Only explicit edits persist. */
 (function(C){
- const prev={...C},annotation=n=>n?.type==='comment'||n?.type==='note'&&!n.flowNode;
+ const prev={...C},annotation=n=>n?.type==='label'||n?.type==='comment'||n?.type==='note'&&!n.flowNode;
  const displayGraphs=new WeakMap(),movementSamples=new WeakMap();
  function descendantsInGraph(g,id){const out=new Set(),queue=[id];for(let i=0;i<queue.length;i++)for(const next of g.adj.get(queue[i])||[])if(next!==id&&!out.has(next)){out.add(next);queue.push(next);}return out;}
  const active=b=>b.symmetry===undefined?!!b.autoAlign:!!b.symmetry;
@@ -1819,7 +1839,7 @@ Core.duplicateSelection=function(pg,selection){
   if(kind==='bus')out.symmetrySets=(out.symmetrySets||[]).filter(s=>!s.edges.every(eid=>out.edges.find(e=>e.id===eid)?.bus===id));
   validateSymmetryChange(pg,out,kind==='condition'?'condition:'+id:id,kind==='condition'?item.branchCrossings:item.allowCrossings);return out;
  }
- function geometryConflicts(d,lines=false,bundle=C.bundleRoutes(d)){const ns=d.nodes.filter(n=>n.type!=='summary'),issues=(bundle.symmetryConflicts||[]).map(id=>'route-symmetry:'+id);
+ function geometryConflicts(d,lines=false,bundle=C.bundleRoutes(d)){const ns=d.nodes.filter(n=>!['summary','label'].includes(n.type)),issues=(bundle.symmetryConflicts||[]).map(id=>'route-symmetry:'+id);
   const byId=new Map(d.nodes.map(n=>[n.id,n]));for(const g of d.symmetryGroups||[]){const es=d.edges.filter(e=>g.edges.includes(e.id)),role=g.role||'target',other=role==='source'?'target':'source',point=(e,r)=>C.endpoint(byId.get(e[r]),e[r+'Port'],r==='source'?'right':'left')[g.axis],terminals=g.heads.map(id=>point(es.find(e=>e[role]===id),role)),opposite=[...new Set(es.map(e=>e[other]))].map(id=>point(es.find(e=>e[other]===id),other)),centre=opposite.length===1?es.reduce((s,e)=>s+point(e,other),0)/es.length:(Math.min(...opposite)+Math.max(...opposite))/2,steps=terminals.slice(1).map((v,i)=>v-terminals[i]);if(Math.abs((Math.min(...terminals)+Math.max(...terminals))/2-centre)>.01||steps.some(v=>v<-.01)||steps.length&&Math.max(...steps)-Math.min(...steps)>.01)issues.push('symmetry:'+g.id);}
   for(let i=0;i<ns.length;i++)for(let j=i+1;j<ns.length;j++){const a=ns[i],b=ns[j];if(a.anchorId===b.id||b.anchorId===a.id)continue;if(a.x<b.x+b.w-.5&&a.x+a.w>b.x+.5&&a.y<b.y+b.h-.5&&a.y+a.h>b.y+.5)issues.push('blocks:'+ [a.id,b.id].sort().join('|'));}
   for(const e of d.edges){if(e.bus||e.proxy)continue;const points=bundle.routes.get(e.id)?.points||[];for(const n of ns)if(n.id!==e.source&&n.id!==e.target&&n.anchorId!==e.source&&n.anchorId!==e.target&&points.slice(1).some((v,i)=>C.segmentBox(points[i],v,n)))issues.push('line-block:'+e.id+'|'+n.id);}
@@ -1839,7 +1859,7 @@ Core.duplicateSelection=function(pg,selection){
  }
  function busEditAllowed(d,id,axis,beforeIssues){const after={...d,buses:d.buses.map(b=>b.id===id?{...b,axis}:b)},before=beforeIssues||new Set(busGeometryConflicts(d,id));return !busGeometryConflicts(after,id).some(key=>!before.has(key));}
  function normalizeV6(p){prev.normalizeV6(p);for(const pg of p.pages){pg.symmetrySets=(pg.symmetrySets||[]).filter(set=>{const es=pg.edges.filter(e=>set.edges.includes(e.id)),b=es.length&&es.every(e=>e.bus&&e.bus===es[0].bus)&&pg.buses.find(b=>b.id===es[0].bus);if(b&&pg.edges.filter(e=>e.bus===b.id).length===es.length){b.symmetry=b.autoAlign=set.enabled!==false;b.alignGap=set.gap||b.alignGap;b.symmetryAxis=set.axis;b.allowCrossings=set.allowCrossings===true;return false;}return true;});}return p;}
- function convertNode(pg,id,type){if(!['block','decision','comment'].includes(type))throw Error('Выберите блок, условие или комментарий');const out=C.clone(pg),n=out.nodes.find(n=>n.id===id);if(!n||!['block','decision','comment','note'].includes(n.type)||n.table)throw Error('Таблица и изображение сохраняют свой тип');if(n.editLocked)throw Error('Блок защищён от правки');n.type=type;return out;}
+ function convertNode(pg,id,type){if(!['block','decision','comment','label'].includes(type))throw Error('Выберите тип блока');const out=C.clone(pg),n=out.nodes.find(n=>n.id===id);if(!n||!['block','decision','comment','note','label'].includes(n.type)||n.table)throw Error('Таблица и изображение сохраняют свой тип');if(n.editLocked)throw Error('Блок защищён от правки');n.type=type;if(type==='label')delete n.customBlock;return out;}
  function releaseSymmetry(pg,id,kind='set'){const out=C.clone(pg),d=display(pg,new Set(),false,new Set(),{autoSpace:false}),groups=d.symmetryGroups.filter(g=>kind==='bus'?g.bus===id:kind==='condition'?g.id==='condition:'+id:g.id===id),heads=[...new Set(groups.flatMap(g=>g.heads))],ids=new Set(branches(pg,heads,new Set(groups.map(g=>g.parent).filter(Boolean))).flatMap(b=>[...b.ids])),shown=new Map(d.nodes.map(n=>[n.id,n]));
   for(const n of out.nodes)if(ids.has(n.id)&&!n.locked&&!n.anchorId){const v=shown.get(n.id);if(v){n.x=v.x;n.y=v.y;n.offsetX=n.offsetY=0;}}
   if(kind==='bus'){const b=out.buses.find(b=>b.id===id);b.symmetry=b.autoAlign=false;out.symmetrySets=(out.symmetrySets||[]).filter(s=>!s.edges.every(eid=>out.edges.find(e=>e.id===eid)?.bus===id));}else if(kind==='condition')out.nodes.find(n=>n.id===id).branchSymmetry=false;else out.symmetrySets.find(s=>s.id===id).enabled=false;return out;
@@ -1910,6 +1930,11 @@ Core.edgeCaptionKey=function(edge,source){
  return emoji||result||'';
 };
 // Validate values before any legacy coercion or interpolation into HTML/SVG.
+Core.materialBadgeOffsetLimit=10000;
+Core.materialBadgePosition=function(node){
+ const position=node.materialBadgePosition;
+ return position&&['x','y'].every(key=>Number.isFinite(position[key])&&Math.abs(position[key])<=Core.materialBadgeOffsetLimit)?position:null;
+};
 Core.validatePresentation=function(project){
  const number=(obj,key,min,max,legacyString=false)=>{
   if(obj[key]===undefined)return;
@@ -1922,6 +1947,8 @@ Core.validatePresentation=function(project){
  for(const pg of project.pages||[]){
   for(const n of pg.nodes||[]){
    number(n,'fontSize',...Core.presentationRanges.fontSize,true);
+   if(n.materialBadgePosition!==undefined&&!Core.materialBadgePosition(n))throw Error('Некорректное положение плашки источников');
+   if(n.materialBadgeCompact!==undefined&&typeof n.materialBadgeCompact!=='boolean')throw Error('Некорректный вид плашки источников');
    if(n.decisionLabelStyle!==undefined&&!['text','emoji'].includes(n.decisionLabelStyle))throw Error('Некорректный вид подписи выходов условия');
    if(n.table){
     if(n.table.wordWrap!==undefined&&!['words','hyphenate'].includes(n.table.wordWrap))throw Error('Некорректный перенос слов');
@@ -1949,4 +1976,240 @@ Core.assertProtectedMembership=function(base,out){
  }
  for(const b of base.buses||[])if(b.editLocked&&nextBuses.get(b.id)?.editLocked!==false){const before=base.edges.filter(e=>e.bus===b.id).map(e=>e.id).sort(),after=out.edges.filter(e=>e.bus===b.id).map(e=>e.id).sort();if(JSON.stringify(before)!==JSON.stringify(after))throw Error('Гребёнка защищена от правки');}
  return out;
+};
+
+Core.labelMemberIds=function(pg,id){
+ const byId=new Map(pg.nodes.map(n=>[n.id,n])),attached=new Map(),seen=new Set([id]),members=new Set(),pending=[id];
+ for(const n of pg.nodes)if(n.anchorId){if(!attached.has(n.anchorId))attached.set(n.anchorId,[]);attached.get(n.anchorId).push(n.id);}
+ for(let i=0;i<pending.length;i++){
+  const node=byId.get(pending[i]);if(!node)continue;
+  const children=node.type==='label'&&Array.isArray(node.labelMembers)?node.labelMembers:[];
+  for(const child of [...children,...(attached.get(node.id)||[])])if(byId.has(child)&&!seen.has(child)){
+   seen.add(child);members.add(child);pending.push(child);
+  }
+ }
+ return members;
+};
+Core.labelPolygon=function(node){
+ const points=node.labelPolygon;
+ return Array.isArray(points)&&points.length>=3&&points.length<=32&&points.every(p=>Array.isArray(p)&&p.length===2&&p.every(x=>Number.isFinite(x)&&x>=0&&x<=100))?points:null;
+};
+Core.taskStates=Object.freeze({planned:'Запланировано',doing:'В работе',review:'На проверке',done:'Готово'});
+Core.nodeTask=function(node){
+ const task=node.task;
+ if(!task||typeof task.title!=='string'||!task.title.trim())return null;
+ const checklist=Array.isArray(task.checklist)?task.checklist.filter(item=>item&&typeof item.text==='string'&&item.text.trim()).map(item=>({text:item.text.trim(),done:item.done===true})):[];
+ return {title:task.title.trim(),state:Object.hasOwn(Core.taskStates,task.state)?task.state:'planned',checklist};
+};
+Core.labelReadiness=function(pg,id){
+ const members=Core.labelMemberIds(pg,id);members.add(id);
+ let total=0,done=0;
+ for(const n of pg.nodes)if(members.has(n.id)){
+  const task=Core.nodeTask(n);if(task){total++;if(task.state==='done')done++;}
+ }
+ return {total,done};
+};
+{
+ const display=Core.display,dragPlan=Core.dragPlan,normalize=Core.normalizeV6;
+ Core.display=(pg,folds=new Set(),compact=true,folded=new Set(),options={})=>{
+  const id=options.labelScope;
+  if(!id||!pg.nodes.some(n=>n.id===id&&n.type==='label'))return display(pg,folds,compact,folded,options);
+  const ids=Core.labelMemberIds(pg,id);ids.add(id);
+  const scoped={...pg,nodes:pg.nodes.filter(n=>ids.has(n.id)),edges:pg.edges.filter(e=>ids.has(e.source)&&ids.has(e.target)),groups:[],collapseMode:'nodes'};
+  const expanded=new Set(folds);expanded.delete(id);
+  return {...display(scoped,expanded,compact,folded,options),labelScope:id};
+ };
+ Core.dragPlan=(pg,selection,...args)=>{
+  const plan=dragPlan(pg,selection,...args),byId=new Map(pg.nodes.map(n=>[n.id,n]));
+  for(const id of selection)if(plan.ids.has(id)&&byId.get(id)?.type==='label'&&!plan.locked.includes(id)){
+   for(const member of Core.labelMemberIds(pg,id))if(!byId.get(member)?.locked)plan.ids.add(member);
+  }
+  return plan;
+ };
+ Core.normalizeV6=p=>{
+  const project=normalize(p);
+  for(const pg of project.pages){
+   const ids=new Set(pg.nodes.map(n=>n.id));
+   for(const n of pg.nodes){
+    if(n.task){const task=Core.nodeTask(n);if(task)n.task=task;else delete n.task;}
+    if(n.type==='label'){
+     if(!['sign','frame','hidden'].includes(n.labelMode))n.labelMode='sign';
+     n.labelMembers=[...new Set((Array.isArray(n.labelMembers)?n.labelMembers:[]).filter(id=>id!==n.id&&ids.has(id)))];
+     if(n.labelPolygon&&!Core.labelPolygon(n))delete n.labelPolygon;
+     n.collapsible=false;
+    }
+   }
+  }
+  return project;
+ };
+}
+
+/* Declarative block definitions shared by the editor and the offline SDK. */
+(function(C){
+'use strict';
+const format='pipeline-studio/block',version=1,maxLibrary=128,maxVertices=48;
+const functions=Object.freeze({block:'Обычный блок',decision:'Условие',comment:'Комментарий'});
+const defaults=Object.freeze({fill:'#ffffff',stroke:'#a5b2c9',color:'#18283f'});
+const sides=['left','right','top','bottom'];
+const epsilon=1e-8,cache=new WeakMap();
+const records=(value,label,keys)=>{
+ if(!value||typeof value!=='object'||Array.isArray(value))throw Error(label+' должен быть объектом');
+ for(const key of Object.keys(value))if(!keys.includes(key))throw Error(label+' содержит неизвестное поле «'+key+'»');
+ return value;
+};
+const number=(value,min,max,label)=>{
+ if(!Number.isFinite(value)||value<min||value>max)throw Error(label+' должен быть числом от '+min+' до '+max);
+ return value;
+};
+const cross=(a,b,c)=>(b[0]-a[0])*(c[1]-a[1])-(b[1]-a[1])*(c[0]-a[0]);
+const onSegment=(a,b,p)=>Math.abs(cross(a,b,p))<=epsilon&&
+ p.every((value,i)=>value>=Math.min(a[i],b[i])-epsilon&&value<=Math.max(a[i],b[i])+epsilon);
+function segmentsMeet(a,b,c,d){
+ const direction=(a,b,p)=>{const area=cross(a,b,p);return Math.abs(area)<=epsilon?0:Math.sign(area);};
+ const ac=direction(a,b,c),ad=direction(a,b,d),ca=direction(c,d,a),cb=direction(c,d,b);
+ return ac*ad<0&&ca*cb<0||!ac&&onSegment(a,b,c)||!ad&&onSegment(a,b,d)||!ca&&onSegment(c,d,a)||!cb&&onSegment(c,d,b);
+}
+function inside(points,p){
+ let hit=false;
+ for(const [i,a] of points.entries()){
+  const b=points[(i+1)%points.length];
+  if(onSegment(a,b,p))return false;
+  if((a[1]>p[1])!==(b[1]>p[1])&&p[0]<(b[0]-a[0])*(p[1]-a[1])/(b[1]-a[1])+a[0])hit=!hit;
+ }
+ return hit;
+}
+function insideArea(points,[x,y,w,h]){
+ const corners=[[x,y],[x+w,y],[x+w,y+h],[x,y+h]];
+ return corners.every(p=>inside(points,p))&&!points.some((p,i)=>
+  corners.some((q,j)=>segmentsMeet(p,points[(i+1)%points.length],q,corners[(j+1)%4])));
+}
+function shapeBounds(points){
+ return [0,1].map(axis=>{
+  const values=points.map(p=>p[axis]);return [Math.min(...values),Math.max(...values)];
+ });
+}
+function defaultTextArea(points,bounds){
+ const [width,height]=bounds.map(([a,b])=>Math.min(.8,(b-a)*.8));
+ for(let scale=1;scale>=.055;scale*=.82){
+  const area=[.5-width*scale/2,.5-height*scale/2,width*scale,height*scale];
+  if(area[2]>=.04&&area[3]>=.04&&insideArea(points,area))return area;
+ }
+ throw Error('Оставьте вокруг центра контура место для текста или задайте textArea');
+}
+function validateBlockDefinition(raw){
+ records(raw,'Описание блока',['format','version','id','name','type','size','outline','text','textArea','ports','style']);
+ if(raw.format!==format||raw.version!==version)throw Error('Нужны format «'+format+'» и version '+version);
+ if(typeof raw.id!=='string'||!/^[a-z0-9][a-z0-9-]{0,63}$/.test(raw.id))throw Error('ID состоит из 1–64 строчных латинских букв, цифр или дефисов и начинается с буквы или цифры');
+ if(typeof raw.name!=='string'||!raw.name.trim()||raw.name.trim().length>80)throw Error('Введите название блока длиной до 80 символов');
+ const type=raw.type===undefined?'block':raw.type;
+ if(typeof type!=='string'||!Object.hasOwn(functions,type))throw Error('Тип блока должен быть block, decision или comment');
+ const size=records(raw.size,'Размер',['width','height']);
+ const width=number(size.width,40,1200,'Ширина'),height=number(size.height,28,800,'Высота');
+ if(!Array.isArray(raw.outline)||raw.outline.length<3||raw.outline.length>maxVertices)throw Error('Контур должен содержать от 3 до '+maxVertices+' вершин');
+ const outline=raw.outline.map((p,i)=>{
+  if(!Array.isArray(p)||p.length!==2)throw Error('Вершина '+(i+1)+' должна содержать X и Y');
+  return p.map(value=>number(value,0,1,'Координата вершины '+(i+1)));
+ });
+ let area=0;
+ for(const [i,a] of outline.entries()){
+  const next=(i+1)%outline.length,b=outline[next];
+  if(Math.hypot(a[0]-b[0],a[1]-b[1])<=epsilon)throw Error('Соседние вершины совпадают');
+  const previous=outline[(i+outline.length-1)%outline.length];
+  if(onSegment(previous,a,b)||onSegment(a,b,previous))throw Error('Соседние стороны накладываются друг на друга');
+  for(let j=i+2;j<outline.length;j++){
+   if(i===0&&j===outline.length-1)continue;
+   if(segmentsMeet(a,b,outline[j],outline[(j+1)%outline.length]))throw Error('Стороны контура пересекаются');
+  }
+  area+=a[0]*b[1]-a[1]*b[0];
+ }
+ if(Math.abs(area)<.04)throw Error('Площадь контура должна быть не меньше 2% рабочего поля');
+ const bounds=shapeBounds(outline);
+ let textArea;
+ if(raw.textArea!==undefined){
+  if(!Array.isArray(raw.textArea)||raw.textArea.length!==4)throw Error('Задайте textArea как [X, Y, ширина, высота]');
+  textArea=raw.textArea.map((value,i)=>number(value,i<2?0:.04,1,'Координата или размер области текста'));
+  if(!insideArea(outline,textArea))throw Error('Область текста должна целиком находиться внутри контура');
+ }
+ const textBox=textArea||defaultTextArea(outline,bounds);
+ const definition={format,version,id:raw.id,name:raw.name.trim(),type,size:{width,height},outline};
+ if(raw.text!==undefined){
+  if(typeof raw.text!=='string'||raw.text.length>3000)throw Error('Текст блока должен содержать до 3000 символов');
+  definition.text=raw.text;
+ }
+ if(textArea)definition.textArea=textArea;
+ if(raw.ports!==undefined){
+  const ports=records(raw.ports,'Порты',sides);
+  definition.ports=Object.fromEntries(Object.entries(ports).map(([side,value])=>{
+   const [min,max]=bounds[side==='left'||side==='right'?1:0];
+   return [side,number(value,min,max,'Положение порта '+side)];
+  }));
+ }
+ if(raw.style!==undefined){
+  const style=records(raw.style,'Оформление',['fill','stroke','color']);
+  definition.style=Object.fromEntries(Object.entries(style).map(([key,color])=>{
+   if(typeof color!=='string'||!/^#[0-9a-f]{6}$/i.test(color)&&!(key!=='color'&&color==='transparent'))throw Error('Для '+key+' нужен цвет #RRGGBB'+(key==='color'?'':' или transparent'));
+   return [key,color.toLowerCase()];
+  }));
+ }
+ return {definition,textBox,bounds};
+}
+function blockDefinitionData(raw){
+ if(!raw||typeof raw!=='object')return null;
+ if(!cache.has(raw)){
+  try{const data=validateBlockDefinition(raw);cache.set(raw,data);cache.set(data.definition,data);}
+  catch{cache.set(raw,null);}
+ }
+ return cache.get(raw);
+}
+function customBlockData(node){
+ return !node.table&&['block','decision','comment','note'].includes(node.type)?blockDefinitionData(node.customBlock):null;
+}
+const blockExamples=[
+ {id:'ai-request',name:'Запрос к ИИ',type:'block',size:{width:236,height:96},text:'Запрос к ИИ',outline:[[.16,0],[1,0],[1,1],[.16,1],[0,.5]],style:{fill:'#edf0ff',stroke:'#7478d4',color:'#29316b'}},
+ {id:'checkpoint',name:'Контроль качества',type:'decision',size:{width:212,height:112},text:'Проверить результат',outline:[[.18,0],[.82,0],[1,.5],[.82,1],[.18,1],[0,.5]],style:{fill:'#fff6dc',stroke:'#b48b37',color:'#5c481d'}},
+ {id:'subprocess',name:'Вызов подпроцесса',type:'block',size:{width:240,height:100},text:'Вызвать подпроцесс',outline:[[0,0],[.82,0],[1,.25],[1,.75],[.82,1],[0,1],[.12,.5]],style:{fill:'#e5f6ef',stroke:'#438872',color:'#244d42'}}
+].map(def=>validateBlockDefinition({format,version,...def}).definition);
+const validate=C.validatePresentation;
+C.validatePresentation=project=>{
+ validate(project);
+ const library=project.settings?.blockLibrary;
+ if(library!==undefined){
+  if(!Array.isArray(library)||library.length>maxLibrary)throw Error('В библиотеке может быть не более '+maxLibrary+' блоков');
+  const ids=new Set();
+  for(const item of library){
+   const {definition}=blockDefinitionData(item)||validateBlockDefinition(item);
+   if(ids.has(definition.id))throw Error('Повтор ID пользовательского блока '+definition.id);
+   ids.add(definition.id);
+  }
+ }
+ for(const page of project.pages||[])for(const node of page.nodes||[]){
+  if(node.customBlock===undefined)continue;
+  if(!customBlockData(node)){validateBlockDefinition(node.customBlock);throw Error('Этот тип схемы не поддерживает пользовательский контур');}
+ }
+ return project;
+};
+Object.assign(C,{blockFormat:format,blockVersion:version,blockFunctions:functions,maxBlockLibrary:maxLibrary,maxBlockVertices:maxVertices,
+ defaultBlockStyle:defaults,validateBlockDefinition,blockDefinitionData,customBlockData,blockExamples});
+})(globalThis.Core);
+
+Core.navigationIssues=function(project){
+ const issues=[],pages=project.pages||[],materials=project.materials||[];
+ const sheetIds=new Set(pages.map(page=>page.id)),sourceIds=new Set(materials.map(m=>m.id));
+ for(const page of pages)for(const node of page.nodes){
+  const at={pageId:page.id,nodeId:node.id,title:node.title||'Блок без текста'};
+  if(node.processPage&&!sheetIds.has(node.processPage)){
+   issues.push({kind:'sheet',...at,targetId:node.processPage});
+  }
+  const sources=new Set([
+   ...node.materials||[],node.imageMaterial,...(node.icons||[]).map(icon=>icon.material),
+   ...Core.inlineMaterialIds(node),...(node.table?.cells||[]).flatMap(row=>row.flatMap(Core.cellMaterialIds))
+  ].filter(Boolean));
+  for(const id of sources)if(!sourceIds.has(id))issues.push({kind:'source',...at,targetId:id});
+ }
+ for(const m of materials){
+  if(!['page','node','cell'].includes(m.kind)&&!m.url?.startsWith('data:page/id,'))continue;
+  const target=m.kind==='cell'?Core.cellTarget(project,m.target):Core.internalTarget(project,m);
+  if(!target)issues.push({kind:'target',sourceId:m.id,title:m.title||'Внутренняя ссылка',targetId:m.target?.pageId||m.url?.split(',')[1]||''});
+ }
+ return issues;
 };

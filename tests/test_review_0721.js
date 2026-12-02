@@ -3,7 +3,7 @@ const assert=require('node:assert/strict'),{app,deferred,project,page,node,Core:
 const tests=[];const test=(name,run)=>tests.push([name,run]);const turn=()=>new Promise(r=>setImmediate(r));
 const edge=(id,source='a',target='b',extra={})=>({id,source,target,sourcePort:'right',targetPort:'left',arrow:true,label:'OLD',...extra});
 const setup=async(p=project(),server=false)=>{const a=app();a.context.fixture=p;await a.run("activateDocument(fixture,{name:'Test.html',server:"+server+"})");return a};
-const viewer=a=>a.run("modal=(title,content)=>window.viewer={title,content};document.querySelector=q=>q==='#back-registry'?{}:q==='.modal'?{querySelector:()=>null}:null");
+const viewer=a=>a.run("materialPreviewDialog=(title,content)=>window.viewer={title,content};document.querySelector=q=>q==='#back-registry'?{}:q==='.modal'?{querySelector:()=>null}:null");
 test('N02 actual PDF opening has one guarded registry read',async()=>{
  const p=project();p.materials=[{id:'pdf',kind:'pdf',url:'https://example.test/a.pdf',version:1}];const a=await setup(p,true),gate=deferred();viewer(a);let calls=0;a.context.get=()=>{calls++;return gate.promise};a.run('request=get');const opening=a.run("openMaterial('pdf')");await turn();a.run("change(()=>S.project.materials.push({id:'new',version:1}))");gate.resolve(p.materials);await opening;assert.equal(calls,1);assert.equal(a.run('S.project.materials.length'),2);
 });

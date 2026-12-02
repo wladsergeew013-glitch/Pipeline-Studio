@@ -1,0 +1,43 @@
+{
+  "format": "pipeline-studio/block",
+  "version": 1,
+  "id": "checkpoint",
+  "name": "Контроль качества",
+  "type": "decision",
+  "size": {
+    "width": 212,
+    "height": 112
+  },
+  "outline": [
+    [
+      0.18,
+      0
+    ],
+    [
+      0.82,
+      0
+    ],
+    [
+      1,
+      0.5
+    ],
+    [
+      0.82,
+      1
+    ],
+    [
+      0.18,
+      1
+    ],
+    [
+      0,
+      0.5
+    ]
+  ],
+  "text": "Проверить результат",
+  "style": {
+    "fill": "#fff6dc",
+    "stroke": "#b48b37",
+    "color": "#5c481d"
+  }
+}

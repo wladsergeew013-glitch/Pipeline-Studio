@@ -1,0 +1,626 @@
+{
+  "format": "pipeline-studio",
+  "schemaVersion": 6,
+  "id": "sdk-request-workflow",
+  "title": "Прототип · заявка с ИИ",
+  "revision": 0,
+  "materials": [],
+  "settings": {
+    "autoSpace": false,
+    "autoBus": true,
+    "blockLibrary": [
+      {
+        "format": "pipeline-studio/block",
+        "version": 1,
+        "id": "ai-request",
+        "name": "Запрос к ИИ",
+        "type": "block",
+        "size": {
+          "width": 236,
+          "height": 96
+        },
+        "outline": [
+          [
+            0.16,
+            0
+          ],
+          [
+            1,
+            0
+          ],
+          [
+            1,
+            1
+          ],
+          [
+            0.16,
+            1
+          ],
+          [
+            0,
+            0.5
+          ]
+        ],
+        "text": "Запрос к ИИ",
+        "style": {
+          "fill": "#edf0ff",
+          "stroke": "#7478d4",
+          "color": "#29316b"
+        }
+      },
+      {
+        "format": "pipeline-studio/block",
+        "version": 1,
+        "id": "checkpoint",
+        "name": "Контроль качества",
+        "type": "decision",
+        "size": {
+          "width": 212,
+          "height": 112
+        },
+        "outline": [
+          [
+            0.18,
+            0
+          ],
+          [
+            0.82,
+            0
+          ],
+          [
+            1,
+            0.5
+          ],
+          [
+            0.82,
+            1
+          ],
+          [
+            0.18,
+            1
+          ],
+          [
+            0,
+            0.5
+          ]
+        ],
+        "text": "Проверить результат",
+        "style": {
+          "fill": "#fff6dc",
+          "stroke": "#b48b37",
+          "color": "#5c481d"
+        }
+      },
+      {
+        "format": "pipeline-studio/block",
+        "version": 1,
+        "id": "subprocess",
+        "name": "Вызов подпроцесса",
+        "type": "block",
+        "size": {
+          "width": 240,
+          "height": 100
+        },
+        "outline": [
+          [
+            0,
+            0
+          ],
+          [
+            0.82,
+            0
+          ],
+          [
+            1,
+            0.25
+          ],
+          [
+            1,
+            0.75
+          ],
+          [
+            0.82,
+            1
+          ],
+          [
+            0,
+            1
+          ],
+          [
+            0.12,
+            0.5
+          ]
+        ],
+        "text": "Вызвать подпроцесс",
+        "style": {
+          "fill": "#e5f6ef",
+          "stroke": "#438872",
+          "color": "#244d42"
+        }
+      }
+    ],
+    "features": {
+      "development": true
+    }
+  },
+  "pages": [
+    {
+      "id": "request",
+      "title": "Формирование заявки",
+      "nodes": [
+        {
+          "id": "brief",
+          "type": "block",
+          "title": "Описание МТР",
+          "x": 86,
+          "y": 202,
+          "w": 178,
+          "h": 86,
+          "fill": "#fff",
+          "stroke": "#9baed0",
+          "color": "#22334f",
+          "fontSize": 14,
+          "materials": [],
+          "ports": [],
+          "locked": false,
+          "collapsible": false,
+          "relativeLock": true
+        },
+        {
+          "id": "ai-scope",
+          "type": "label",
+          "title": "Уточнение и проверка заявки",
+          "x": 310,
+          "y": 132,
+          "w": 670,
+          "h": 443,
+          "fill": "#e8eeff",
+          "stroke": "#8d9fcd",
+          "color": "#22334f",
+          "fontSize": 14,
+          "materials": [],
+          "ports": [],
+          "labelMode": "frame",
+          "labelMembers": [
+            "ai",
+            "check",
+            "correct"
+          ],
+          "align": "left",
+          "locked": false,
+          "collapsible": false,
+          "relativeLock": true
+        },
+        {
+          "id": "ai",
+          "type": "block",
+          "title": "Запрос к ИИ",
+          "x": 352,
+          "y": 198,
+          "w": 236,
+          "h": 96,
+          "fill": "#edf0ff",
+          "stroke": "#7478d4",
+          "color": "#29316b",
+          "fontSize": 14,
+          "materials": [],
+          "ports": [],
+          "customBlock": {
+            "format": "pipeline-studio/block",
+            "version": 1,
+            "id": "ai-request",
+            "name": "Запрос к ИИ",
+            "type": "block",
+            "size": {
+              "width": 236,
+              "height": 96
+            },
+            "outline": [
+              [
+                0.16,
+                0
+              ],
+              [
+                1,
+                0
+              ],
+              [
+                1,
+                1
+              ],
+              [
+                0.16,
+                1
+              ],
+              [
+                0,
+                0.5
+              ]
+            ],
+            "text": "Запрос к ИИ",
+            "style": {
+              "fill": "#edf0ff",
+              "stroke": "#7478d4",
+              "color": "#29316b"
+            }
+          },
+          "task": {
+            "title": "Собрать исходные параметры из описания",
+            "state": "doing",
+            "checklist": [
+              {
+                "text": "Принять описание в свободной форме",
+                "done": true
+              },
+              {
+                "text": "Сохранить исходный текст запроса",
+                "done": false
+              }
+            ]
+          },
+          "locked": false,
+          "collapsible": false,
+          "relativeLock": true
+        },
+        {
+          "id": "check",
+          "type": "decision",
+          "title": "Проверить результат",
+          "x": 668,
+          "y": 190,
+          "w": 212,
+          "h": 112,
+          "fill": "#fff6dc",
+          "stroke": "#b48b37",
+          "color": "#5c481d",
+          "fontSize": 14,
+          "materials": [],
+          "ports": [],
+          "customBlock": {
+            "format": "pipeline-studio/block",
+            "version": 1,
+            "id": "checkpoint",
+            "name": "Контроль качества",
+            "type": "decision",
+            "size": {
+              "width": 212,
+              "height": 112
+            },
+            "outline": [
+              [
+                0.18,
+                0
+              ],
+              [
+                0.82,
+                0
+              ],
+              [
+                1,
+                0.5
+              ],
+              [
+                0.82,
+                1
+              ],
+              [
+                0.18,
+                1
+              ],
+              [
+                0,
+                0.5
+              ]
+            ],
+            "text": "Проверить результат",
+            "style": {
+              "fill": "#fff6dc",
+              "stroke": "#b48b37",
+              "color": "#5c481d"
+            }
+          },
+          "decisionLabelStyle": "emoji",
+          "task": {
+            "title": "Контролировать полноту результата",
+            "state": "planned",
+            "checklist": [
+              {
+                "text": "Показать незаполненные обязательные параметры",
+                "done": false
+              }
+            ]
+          },
+          "locked": false,
+          "collapsible": false,
+          "relativeLock": true,
+          "branchSymmetry": false
+        },
+        {
+          "id": "correct",
+          "type": "block",
+          "title": "Уточнить в свободной форме",
+          "x": 646,
+          "y": 400,
+          "w": 252,
+          "h": 90,
+          "fill": "#fff",
+          "stroke": "#7a88ad",
+          "color": "#22334f",
+          "fontSize": 14,
+          "materials": [],
+          "ports": [],
+          "locked": false,
+          "collapsible": false,
+          "relativeLock": true
+        },
+        {
+          "id": "call",
+          "type": "block",
+          "title": "Вызвать подпроцесс",
+          "x": 1040,
+          "y": 198,
+          "w": 240,
+          "h": 100,
+          "fill": "#e5f6ef",
+          "stroke": "#438872",
+          "color": "#244d42",
+          "fontSize": 14,
+          "materials": [],
+          "ports": [],
+          "customBlock": {
+            "format": "pipeline-studio/block",
+            "version": 1,
+            "id": "subprocess",
+            "name": "Вызов подпроцесса",
+            "type": "block",
+            "size": {
+              "width": 240,
+              "height": 100
+            },
+            "outline": [
+              [
+                0,
+                0
+              ],
+              [
+                0.82,
+                0
+              ],
+              [
+                1,
+                0.25
+              ],
+              [
+                1,
+                0.75
+              ],
+              [
+                0.82,
+                1
+              ],
+              [
+                0,
+                1
+              ],
+              [
+                0.12,
+                0.5
+              ]
+            ],
+            "text": "Вызвать подпроцесс",
+            "style": {
+              "fill": "#e5f6ef",
+              "stroke": "#438872",
+              "color": "#244d42"
+            }
+          },
+          "processPage": "mapping",
+          "locked": false,
+          "collapsible": false,
+          "relativeLock": true
+        },
+        {
+          "id": "result",
+          "type": "block",
+          "title": "Заявка на согласование",
+          "x": 1360,
+          "y": 202,
+          "w": 216,
+          "h": 86,
+          "fill": "#f1f8f6",
+          "stroke": "#569481",
+          "color": "#22334f",
+          "fontSize": 14,
+          "materials": [],
+          "ports": [],
+          "locked": false,
+          "collapsible": false,
+          "relativeLock": true
+        }
+      ],
+      "edges": [
+        {
+          "id": "brief-ai",
+          "source": "brief",
+          "target": "ai",
+          "sourcePort": "right",
+          "targetPort": "left",
+          "style": "orthogonal",
+          "arrow": true,
+          "labelCentered": true,
+          "arrowStart": false
+        },
+        {
+          "id": "ai-check",
+          "source": "ai",
+          "target": "check",
+          "sourcePort": "right",
+          "targetPort": "left",
+          "style": "orthogonal",
+          "arrow": true,
+          "labelCentered": true,
+          "arrowStart": false
+        },
+        {
+          "id": "check-call",
+          "source": "check",
+          "target": "call",
+          "sourcePort": "right",
+          "targetPort": "left",
+          "style": "orthogonal",
+          "arrow": true,
+          "label": "Да",
+          "decisionResult": "yes",
+          "parentRole": "none",
+          "flow": false,
+          "labelCentered": true,
+          "arrowStart": false
+        },
+        {
+          "id": "check-correct",
+          "source": "check",
+          "target": "correct",
+          "sourcePort": "bottom",
+          "targetPort": "top",
+          "style": "orthogonal",
+          "arrow": true,
+          "label": "Нет",
+          "decisionResult": "no",
+          "parentRole": "none",
+          "flow": false,
+          "labelCentered": true,
+          "arrowStart": false
+        },
+        {
+          "id": "correct-ai",
+          "source": "correct",
+          "target": "ai",
+          "sourcePort": "left",
+          "targetPort": "bottom",
+          "style": "orthogonal",
+          "arrow": true,
+          "label": "Уточнённый запрос",
+          "parentRole": "none",
+          "flow": false,
+          "labelCentered": true,
+          "arrowStart": false
+        },
+        {
+          "id": "call-result",
+          "source": "call",
+          "target": "result",
+          "sourcePort": "right",
+          "targetPort": "left",
+          "style": "orthogonal",
+          "arrow": true,
+          "labelCentered": true,
+          "arrowStart": false
+        }
+      ],
+      "groups": [],
+      "buses": [],
+      "drawings": [],
+      "layoutOptions": {
+        "busSymmetry": false,
+        "symmetryGap": 64,
+        "autoSpace": false
+      },
+      "collapseMode": "nodes",
+      "symmetrySets": []
+    },
+    {
+      "id": "mapping",
+      "title": "Заполнение параметров",
+      "nodes": [
+        {
+          "id": "read",
+          "type": "block",
+          "title": "Получить класс МТР",
+          "x": 160,
+          "y": 208,
+          "w": 218,
+          "h": 86,
+          "fill": "#fff",
+          "stroke": "#9baed0",
+          "color": "#22334f",
+          "fontSize": 14,
+          "materials": [],
+          "ports": [],
+          "locked": false,
+          "collapsible": false,
+          "relativeLock": true
+        },
+        {
+          "id": "map",
+          "type": "block",
+          "title": "Сопоставить обязательные параметры",
+          "x": 474,
+          "y": 208,
+          "w": 270,
+          "h": 86,
+          "fill": "#e5f6ef",
+          "stroke": "#438872",
+          "color": "#22334f",
+          "fontSize": 14,
+          "materials": [],
+          "ports": [],
+          "locked": false,
+          "collapsible": false,
+          "relativeLock": true
+        },
+        {
+          "id": "values",
+          "type": "block",
+          "title": "Вернуть заполненные параметры",
+          "x": 834,
+          "y": 208,
+          "w": 260,
+          "h": 86,
+          "fill": "#fff",
+          "stroke": "#9baed0",
+          "color": "#22334f",
+          "fontSize": 14,
+          "materials": [],
+          "ports": [],
+          "locked": false,
+          "collapsible": false,
+          "relativeLock": true
+        }
+      ],
+      "edges": [
+        {
+          "id": "read-map",
+          "source": "read",
+          "target": "map",
+          "sourcePort": "right",
+          "targetPort": "left",
+          "style": "orthogonal",
+          "arrow": true,
+          "labelCentered": true,
+          "arrowStart": false
+        },
+        {
+          "id": "map-values",
+          "source": "map",
+          "target": "values",
+          "sourcePort": "right",
+          "targetPort": "left",
+          "style": "orthogonal",
+          "arrow": true,
+          "labelCentered": true,
+          "arrowStart": false
+        }
+      ],
+      "groups": [],
+      "buses": [],
+      "drawings": [],
+      "layoutOptions": {
+        "busSymmetry": false,
+        "symmetryGap": 64,
+        "autoSpace": false
+      },
+      "collapseMode": "nodes",
+      "symmetrySets": []
+    }
+  ]
+}

@@ -10,7 +10,32 @@ const doc=()=>({format:'pipeline-studio',schemaVersion:6,id:'v073',title:'Про
  const reset=async(readOnly=false)=>p.evaluate(async({d,readOnly})=>{Studio.state.dirty=false;await Studio.activateDocument(d,{name:'Demo.html',readOnly});const s=Studio.state,pg=s.project.pages[0],t=pg.nodes[0];pg.edges=[...t.table.rowIds.map((r,i)=>({id:'t'+i,source:t.id,target:i?'b':'a',sourcePort:Studio.Core.ports(t).find(p=>p.rowId===r&&p.side==='right').id,targetPort:'left',arrow:true,label:i?'Вторая':'Первая'})),{id:'ae',source:'a',target:'end',sourcePort:'right',targetPort:'left',arrow:true},{id:'be',source:'b',target:'end',sourcePort:'right',targetPort:'left',arrow:true}];s.view={x:60,y:40,z:1};s.rightHidden=false;Studio.render();}, {d:doc(),readOnly});
  const select=async id=>p.evaluate(id=>{const s=Studio.state;s.selected=new Set([id]);s.selectedEdges.clear();s.selectedEdge=s.selectedBus=null;Studio.render()},id);
  const openTable=async()=>{await select('table');await p.locator('[data-action=table-edit]').click()};
- try{await p.goto('file:///'+B.replaceAll('\\','/')+'/Pipeline-Studio.html');await p.waitForSelector('#home-new');await reset();await p.evaluate(()=>Studio.registry());
+ try{await p.goto('file:///'+B.replaceAll('\\','/')+'/Pipeline-Studio.html');await p.waitForSelector('#home-new');await reset();
+  await p.evaluate(()=>{
+   const s=Studio.state,table=s.project.pages[0].nodes[0];
+   s.project.materials.push({id:'guide',title:'Методика',kind:'document',path:'docs/Guide.docx'},
+    {id:'cell',title:'Первый параметр',kind:'cell',target:{pageId:'p',nodeId:'table',rowId:table.table.rowIds[0],colId:table.table.colIds[0]}});
+   table.materials.push('cell');
+   table.html='<a data-open-material="guide">Текстовая ссылка на методику</a>';
+   s.materialChecks.set('web',{state:'unknown',detail:'Ответ сервера недоступен браузеру'});
+   Studio.registry();
+  });
+  const section=id=>p.locator(`[data-registry-section=${id}]`);
+  const filter=id=>p.locator(`[data-registry-filter=${id}]`);
+  const listed=()=>p.locator('[data-registry-id]').evaluateAll(rows=>rows.map(row=>row.dataset.registryId));
+  check('External files and internal links appear in separate counted lists',JSON.stringify(await listed())==='["web","guide"]'&&await section('internal').locator('small').innerText()==='2');
+  await filter('format').selectOption('doc');await filter('usage').selectOption('used');
+  await p.locator('#registry-search').fill('Guide.docx');
+  check('External format, location search and usage from an inline block link can be combined',JSON.stringify(await listed())==='["guide"]');
+  await p.locator('#registry-reset').click();await filter('availability').selectOption('uncertain');
+  check('External availability preserves the uncertain status separately from unavailable sources',JSON.stringify(await listed())==='["web"]');
+  await section('internal').click();await filter('pageId').selectOption('p');await filter('format').selectOption('cell');await filter('usage').selectOption('used');
+  check('Internal links can be filtered by target type, destination sheet and usage together',JSON.stringify(await listed())==='["cell"]');
+  await p.locator('#material-check').click();await p.locator('[data-registry-id=cell] .state-ok').waitFor();
+  check('Checking internal targets does not require checking external addresses again',await section('internal').getAttribute('aria-pressed')==='true');
+  await section('external').click();await p.locator('[data-medit=web]').click();await p.locator('[data-close]').click();
+  check('External filters survive switching sections and returning from the editor',await filter('availability').inputValue()==='uncertain'&&JSON.stringify(await listed())==='["web"]');
+  await section('internal').click();await p.locator('#registry-reset').click();
   check('Imported page source is displayed as a readable internal link',!(await p.locator('#registry-body').innerText()).includes('data:page/')&&(await p.locator('#registry-body').innerText()).includes('Другой лист'));
   await p.locator('[data-medit=legacy]').click();check('Internal editor hides path fields and resolves the selected page',await p.locator('#mat-url').isHidden()&&await p.locator('#mat-page').inputValue()==='p2');await p.locator('#mat-node').selectOption('remote');await p.locator('#mat-title').fill('Перейти к этапу');await p.locator('#mat-save').click();
   check('Changing an imported page link to a block preserves its material ID',await p.evaluate(()=>{const m=Studio.state.project.materials.find(m=>m.id==='legacy');return m.kind==='node'&&m.target.nodeId==='remote'&&m.target.pageId==='p2'}));
