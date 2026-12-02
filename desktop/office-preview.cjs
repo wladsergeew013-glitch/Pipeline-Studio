@@ -43,14 +43,24 @@ function stopConverter(child) {
   }
 }
 
+function temporaryRoot() {
+  let temporary = os.tmpdir();
+  if (process.platform === 'win32' && process.env.LOCALAPPDATA) {
+    // Keep LibreOffice's nested profile below the usual Windows path limits.
+    const userTemp = path.join(process.env.LOCALAPPDATA, 'Temp');
+    if (path.isAbsolute(userTemp) && fs.existsSync(userTemp)) temporary = userTemp;
+  }
+  return fs.realpathSync.native(temporary).replace(/^[a-z]:/, drive => drive.toUpperCase());
+}
+
 function createOfficePreview(candidates) {
   const cached = new Map(), pending = new Map();
-  let directory, running, closed = false, queue = Promise.resolve();
+  let temporary, directory, running, closed = false, queue = Promise.resolve();
 
   function runConverter(executable, args, work) {
     return new Promise((resolve, reject) => {
       const windows = process.platform === 'win32';
-      const env = windows ? { ...process.env, TEMP: work, TMP: work } : process.env;
+      const env = windows ? { ...process.env, TEMP: temporary, TMP: temporary } : process.env;
       const child = spawn(executable, args, { cwd: work, env, stdio: 'ignore', windowsHide: true, detached: !windows });
       running = child;
       let timedOut = false, failedToStart = false;
@@ -75,9 +85,9 @@ function createOfficePreview(candidates) {
     const converter = findExecutable(candidates);
     if (!converter) throw Error('Для встроенного предпросмотра установите LibreOffice');
     const executable = fs.realpathSync.native(converter);
-    const temp = fs.realpathSync.native(os.tmpdir()).replace(/^[a-z]:/, drive => drive.toUpperCase());
-    directory ||= fs.mkdtempSync(path.join(temp, 'pipeline-studio-preview-'));
-    const work = await fsp.mkdtemp(path.join(directory, 'office-'));
+    temporary ||= temporaryRoot();
+    directory ||= fs.mkdtempSync(path.join(temporary, 'studio-'));
+    const work = await fsp.mkdtemp(path.join(directory, 'p-'));
     const input = path.join(work, 'document' + extension), pdf = path.join(work, 'document.pdf');
     const profile = path.join(work, 'profile'), user = path.join(profile, 'user');
     let keep = false;
