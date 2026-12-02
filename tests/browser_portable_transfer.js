@@ -18,9 +18,7 @@ const fixture = fs.mkdtempSync(path.join(root, 'qa/portable-transfer-'));
 const runtimeFixture = fs.mkdtempSync(path.join(os.tmpdir(), 'pipeline-portable-runtime-'));
 const delivery = path.join(fixture, 'Другой компьютер', 'dist');
 fs.mkdirSync(delivery, { recursive: true });
-execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
-  'Expand-Archive -LiteralPath $env:STUDIO_TEST_ARCHIVE -DestinationPath $env:STUDIO_TEST_DELIVERY -ErrorAction Stop'], {
-  env: { ...process.env, STUDIO_TEST_ARCHIVE: original, STUDIO_TEST_DELIVERY: delivery },
+execFileSync(process.env.STUDIO_PYTHON || 'python', ['-m', 'zipfile', '-e', original, delivery], {
   timeout: 180000, windowsHide: true
 });
 const exe = path.join(delivery, 'Pipeline Studio.exe');
