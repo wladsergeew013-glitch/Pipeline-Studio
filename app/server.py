@@ -78,6 +78,10 @@ def check_presentation(obj):
         if not isinstance(rect,dict) or not bounds.keys()<=rect.keys():raise ValueError('Некорректное положение поля блока')
         for key,minimum in bounds.items():number(rect,key,minimum,1)
         if rect['x']+rect['w']>1.00001 or rect['y']+rect['h']>1.00001:raise ValueError('Поле выходит за границы блока')
+    def control_geometry(control):
+        bounds={'x':(-10000,10000),'y':(-10000,10000),'scale':(50,250)}
+        if not isinstance(control,dict) or not bounds.keys()<=control.keys():raise ValueError('Некорректный вид значка')
+        for key,limits in bounds.items():number(control,key,*limits)
     for pg in obj.get('pages',[]):
         for n in pg.get('nodes',[]):
             number(n,'fontSize',1,1000,True)
@@ -90,9 +94,17 @@ def check_presentation(obj):
                     raise ValueError('Некорректное текстовое поле блока')
                 ids.add(field['id']);field_rect(field.get('rect'));number(field,'fontSize',1,1000)
             if 'decisionLabelStyle' in n and n['decisionLabelStyle'] not in ('text','emoji'):raise ValueError('Некорректный вид подписи выходов условия')
+            if 'materialBadgeLineStyle' in n and n['materialBadgeLineStyle'] not in ('straight','wire','orthogonal'):raise ValueError('Некорректный вид линии источников')
+            if 'nodeControls' in n:
+                controls=n['nodeControls']
+                if not isinstance(controls,dict) or not controls.keys()<={'status','collapse','label-fold','label-scope','sheet','task'}:raise ValueError('Некорректные значки блока')
+                for control in controls.values():control_geometry(control)
             if n.get('table'):
                 t=n['table']
                 if 'wordWrap' in t and t['wordWrap'] not in ('words','hyphenate'):raise ValueError('Некорректный перенос слов')
+                if isinstance(t.get('rowBehavior'),dict):
+                    for behavior in t['rowBehavior'].values():
+                        if isinstance(behavior,dict) and 'control' in behavior:control_geometry(behavior['control'])
                 for row in t.get('cells',[]):
                     for cell in row:
                         if cell:number(cell,'fontSize',1,1000)

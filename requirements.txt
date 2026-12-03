@@ -1,6 +1,12 @@
-# Python dependencies for material fixtures and regenerating built-in assets.
-python-docx
-python-pptx
-reportlab
-Pillow
-regex
+# Direct dependencies for material fixtures and built-in asset generation.
+python-docx==1.2.0
+python-pptx==1.0.2
+reportlab==5.1.0
+Pillow==12.3.0
+regex==2026.9.29
+
+# Transitive dependencies, pinned for reproducible installations.
+charset-normalizer==3.5.3
+lxml==6.2.1
+typing_extensions==4.16.0
+XlsxWriter==3.3.5

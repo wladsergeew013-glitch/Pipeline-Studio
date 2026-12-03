@@ -75,11 +75,31 @@ async function checkSourceBadge(){
  check('Show badge also restores its visibility if the global source layer was off',await badge.isVisible());
 
  await reset();
+ const resize=async(side,dx,dy,cancel=false)=>{
+  const box=await badge.locator('[data-source-resize='+side+']').boundingBox();
+  const x=box.x+box.width/2,y=box.y+box.height/2;
+  await p.mouse.move(x,y);await p.mouse.down();await p.mouse.move(x+dx,y+dy,{steps:5});
+  if(cancel)await p.keyboard.press('Escape');
+  await p.mouse.up();
+ };
+ const initial=await badge.boundingBox();
+ await resize('nw',-40,-30,true);
+ check('Cancelling a source resize restores the original position and dimensions',JSON.stringify(await badge.boundingBox())===JSON.stringify(initial));
+ await resize('w',-30,0);await resize('n',0,-24);
+ const stretched=await badge.boundingBox();
+ check('Left and top edges resize a source badge while preserving the opposite edges',
+  Math.abs(stretched.width-initial.width-30)<1&&Math.abs(stretched.height-initial.height-24)<1&&
+  Math.abs(stretched.x+stretched.width-initial.x-initial.width)<1&&Math.abs(stretched.y+stretched.height-initial.y-initial.height)<1);
+ await resize('se',16,18);
+ const corner=await badge.boundingBox();
+ check('The corner adjusts both dimensions without a corner icon',
+  Math.abs(corner.width-stretched.width-16)<1&&Math.abs(corner.height-stretched.height-18)<1&&await badge.locator('[data-source-resize] svg').count()===0);
+ await reset();
 }
 async function checkSourceLeader(){
  await reset();
- const block=p.locator('#nodes [data-node=block]'),badge=block.locator('.material-badges'),line=p.locator('[data-source-leader=block] path');
- const model=()=>p.evaluate(()=>{const pg=Studio.state.project.pages[0];return {anchor:pg.nodes.find(n=>n.id==='block').materialBadgeAnchor,links:pg.edges.length};});
+ const block=p.locator('#nodes [data-node=block]'),badge=block.locator('.material-badges'),line=p.locator('[data-source-leader=block] .source-leader-line');
+ const model=()=>p.evaluate(()=>{const pg=Studio.state.project.pages[0],node=pg.nodes.find(n=>n.id==='block');return {anchor:node.materialBadgeAnchor,style:node.materialBadgeLineStyle,links:pg.edges.length};});
  const begin=async()=>{await badge.click({button:'right'});await p.locator('[data-badge-command=leader]').click();};
  const before=await model(),box=await block.boundingBox();
  await begin();await p.mouse.move(box.x+box.width*.34,box.y+2);
@@ -93,6 +113,14 @@ async function checkSourceLeader(){
  await p.mouse.move(x,y);await p.mouse.down();await p.mouse.move(box.x+box.width-1,box.y+box.height*.65,{steps:10});await p.mouse.up();
  const moved=await model();
  check('Dragging the anchor moves it from the top to an arbitrary point on the right',moved.anchor.x>.97&&Math.abs(moved.anchor.y-.65)<.03);
+ const point=await line.evaluate(el=>{
+  const at=el.getPointAtLength(el.getTotalLength()/2);
+  const {x,y}=at.matrixTransform(el.getScreenCTM());
+  return {x,y};
+ });
+ await p.mouse.click(point.x,point.y);
+ await p.locator('#source-leader-style').selectOption('wire');
+ check('The source leader itself opens line settings and can use a smooth path',/ C/.test(await line.getAttribute('d'))&&(await model()).style==='wire');
  const oldLine=await line.getAttribute('d');
  await p.evaluate(()=>{Studio.change(()=>{const n=Studio.state.project.pages[0].nodes.find(n=>n.id==='block');n.w+=100;n.x-=40;});});
  check('The leader follows the block geometry and stays visible after moving',await line.getAttribute('d')!==oldLine);
@@ -100,7 +128,8 @@ async function checkSourceLeader(){
   const html=await Studio.buildDocumentHTML(await Studio.portableProject());
   await Studio.activateDocument(Studio.parseDocumentText(html),{name:'Sources with leader.html',readOnly:true});
  });
- check('Saved HTML keeps a visible leader and the same anchor',await line.count()===1&&JSON.stringify((await model()).anchor)===JSON.stringify(moved.anchor));
+ check('Saved HTML keeps a visible leader, the same anchor, and the smooth style',await line.count()===1&&
+  JSON.stringify((await model()).anchor)===JSON.stringify(moved.anchor)&&(await model()).style==='wire');
  await reset();
  await p.evaluate(()=>{Studio.change(()=>{Studio.state.project.pages[0].nodes.find(n=>n.id==='block').shape='oval';});});
  const oval=await block.boundingBox();
@@ -170,6 +199,52 @@ async function checkDialogClose(){
  check('Closing confirmation returns to the registry and keeps the material',await p.locator('[data-registry-id=web]').isVisible());
  await close.click();
 }
+async function checkOneTimeMovement(){
+ await reset();
+ await p.evaluate(()=>{
+  const {state:s,Core:C}=Studio,pg=s.project.pages[0];
+  const create=(id,x,w=125)=>({id,type:'block',title:id,x,y:260,w,h:65,relativeLock:true,materials:[],icons:[]});
+  const junction=C.junctionNode(320,292.5,'join');
+  pg.nodes=[create('start',110),junction,{...create('next',440),relativeLock:false},create('end',690)];
+  pg.edges=[['start','join'],['join','next'],['next','end']].map(([source,target],i)=>({id:'step-'+i,source,target,sourcePort:'right',targetPort:'left',arrow:true}));
+  s.view={x:20,y:60,z:1};s.compact=false;s.chrome.commands=true;
+  s.editModes.moveChain=true;Studio.render();
+ });
+ const block=p.locator('#nodes [data-node=start] .node-label');
+ const notice=p.locator('#move-command'),positions=()=>p.evaluate(()=>Studio.state.project.pages[0].nodes.map(n=>n.y));
+ const initial=await positions(),options=await p.evaluate(()=>JSON.stringify(Studio.state.editModes));
+ const begin=async(mode='selection')=>{
+  await block.click({button:'right'});await p.locator('[data-context=move-once]').click();
+  await notice.locator('[data-move-scope='+mode+']').click();
+ };
+ const drag=async dy=>{
+  const box=await block.boundingBox(),x=box.x+box.width/2,y=box.y+box.height/2;
+  await p.keyboard.down('Alt');await p.mouse.move(x,y);await p.mouse.down();
+  await p.mouse.move(x,y+dy,{steps:6});await p.keyboard.up('Alt');
+ };
+ await begin();check('An explicit movement command opens at the top even with prompts off',await notice.isVisible());
+ await drag(36);await p.keyboard.press('Escape');await p.mouse.up();
+ check('Cancelling a preview keeps all original coordinates',JSON.stringify(await positions())===JSON.stringify(initial)&&await notice.isHidden());
+ await begin();await drag(32);await p.mouse.up();
+ check('Selection-only movement overrides saved chain settings for one gesture',
+  (await positions()).every((y,i)=>Math.abs(y-initial[i]-(i===0?32:0))<1)&&await notice.isHidden());
+ await p.keyboard.press('Control+z');
+ check('Undo reverts the entire movement in one step',JSON.stringify(await positions())===JSON.stringify(initial));
+ await begin('neighbors');await drag(-30);await p.mouse.up();
+ check('Neighbors extend across a junction to one block and stop before its child',
+  (await positions()).every((y,i)=>Math.abs(y-initial[i]-(i<3?-30:0))<1));
+ await p.keyboard.press('Control+z');
+ await begin('chain');await drag(25);await p.mouse.up();
+ check('Chain mode moves across disabled relative locks without modifying them',
+  (await positions()).every((y,i)=>Math.abs(y-initial[i]-25)<1)&&await p.evaluate(options=>
+   !Studio.state.project.pages[0].nodes[2].relativeLock&&JSON.stringify(Studio.state.editModes)===options,options));
+ await p.keyboard.press('Control+z');
+ await begin();await p.keyboard.press('Shift+ArrowUp');
+ check('Arrow keys can complete a one-time movement with its chosen scope',
+  (await positions()).every((y,i)=>Math.abs(y-initial[i]-(i===0?-10:0))<1)&&await notice.isHidden());
+ await p.evaluate(()=>{Studio.state.chrome.commands=false;Studio.state.editModes.moveChain=false;});
+ await reset();
+}
 async function checkInspectorControls(){
  const toggle=p.locator('#top-actions [data-action=inspector-panels]'),menu=p.locator('#inspector-panels-menu');
  const panel=p.locator('#right-panel'),handle=p.locator('#inspector-resize');
@@ -201,6 +276,24 @@ async function checkInspectorControls(){
  await p.setViewportSize({width:520,height:730});await resize(100);
  const narrow=await panel.boundingBox();
  check('The inspector remains resizable on a narrow screen',narrow.x>0&&narrow.width<before.width+30&&narrow.x+narrow.width<=521);
+ await select('block');
+ const categories=panel.locator('#inspector-categories'),fold=panel.locator('#inspector-fold'),section=panel.locator('[data-section-id=appearance]');
+ check('Property groups start with appearance and end at protection and deletion',
+  (await panel.locator('.property-group h3').allTextContents()).join(' / ')==='Внешний вид / Данные / Связи и поведение / Служебное'&&
+  await panel.locator('#inspector > :last-child [data-action=delete]').count()===1);
+ await fold.click();
+ check('One control collapses every visible property category',await panel.locator('details[open]').count()===0);
+ await fold.click();
+ check('The same control expands every visible property category',await panel.locator('details:not([open])').count()===0);
+ await categories.click();
+ await p.locator('[data-inspector-category=appearance]').uncheck();
+ check('Category visibility hides a section and leaves the other controls visible',await section.isHidden()&&
+  await panel.locator('[data-section-id=text]').isVisible()&&await categories.evaluate(el=>el.classList.contains('is-filtered')));
+ await p.keyboard.press('Escape');
+ await select('decision');await select('block');
+ check('Temporary category visibility survives changing the selection',await section.isHidden());
+ await categories.click();await p.locator('[data-inspector-category-reset]').click();await p.keyboard.press('Escape');
+ check('Showing all categories restores the section with its previous expansion',await section.isVisible()&&await section.evaluate(el=>el.open));
  await p.setViewportSize({width:1500,height:950});
  await handle.dblclick();await toggle.click();await option('animation').check();
  await p.keyboard.press('Escape');await reset();
@@ -213,7 +306,7 @@ check('All node types place lock and relative marks together above their left ed
 const before=await p.evaluate(()=>JSON.stringify(Studio.state.project));await p.locator('#dock [data-action=visibility-menu]').click();await p.locator('#visibility-status').uncheck();check('Visibility switch hides every state row without changing document data',await p.locator('.node-state-icons').count()===0&&await p.evaluate(()=>JSON.stringify(Studio.state.project))===before);await p.locator('#visibility-status').check();await p.locator('#visibility-lock').uncheck();check('Individual visibility switches can keep relative marks while hiding locks',await p.locator('#nodes .node-lock').count()===0&&await p.locator('#nodes .relative-badge').count()===3);await p.locator('#visibility-icons').uncheck();check('Attached block icons can be hidden independently',await p.locator('#nodes .icon-object').count()===0);await p.waitForTimeout(100);await p.reload();await p.waitForSelector('#home-new');await p.evaluate(async d=>{await Studio.activateDocument(d,{name:'Test-0.7.4.html',key:'v074-test'});Studio.render()},doc());check('Visibility preferences survive application restart',await p.locator('#nodes .node-lock').count()===0&&await p.locator('#nodes .icon-object').count()===0&&await p.locator('#nodes .relative-badge').count()===3);
 await reset();await p.evaluate(()=>Studio.showNodeMaterials(Studio.state.project.pages[0].nodes[2]));check('Source window uses a short fixed heading and shows the full block text below',await p.locator('.modal-head h2').innerText()==='Источники блока'&&await p.locator('.sources-context').innerText().then(t=>t.includes('Дополнительное пояснение без обрезания.'))&&await p.locator('.modal-head h2').evaluate(el=>el.scrollHeight<=el.clientHeight+1));check('Long source titles wrap fully without a truncated chip',await p.locator('.sources-list .file-chip-name').evaluate(el=>getComputedStyle(el).whiteSpace==='normal'&&el.scrollWidth<=el.clientWidth+1&&el.innerText.endsWith('Дополнительное пояснение без обрезания.')));const initial=await p.locator('.sources-dialog').boundingBox(),grip=await p.locator('.dialog-size-grip').boundingBox();await p.mouse.move(grip.x+5,grip.y+5);await p.mouse.down();await p.mouse.move(grip.x+140,grip.y+100,{steps:7});await p.mouse.up();const expanded=await p.locator('.sources-dialog').boundingBox();check('Source window can be resized in both dimensions',expanded.width>initial.width+100&&expanded.height>initial.height+60);await p.screenshot({path:path.join(B,'qa/v074-sources.png')});await p.locator('[data-close]').click();await p.evaluate(()=>Studio.showNodeMaterials(Studio.state.project.pages[0].nodes[2]));const restored=await p.locator('.sources-dialog').boundingBox();check('Source window remembers its chosen dimensions',Math.abs(restored.width-expanded.width)<2&&Math.abs(restored.height-expanded.height)<2);await p.locator('.dialog-size-grip').focus();await p.keyboard.press('ArrowRight');check('Resize grip supports keyboard adjustment',Math.abs((await p.locator('.sources-dialog').boundingBox()).width-restored.width-20)<2);await p.locator('[data-close]').click();
 await p.evaluate(()=>Studio.registry());check('Material registry provides a delete button for each source',await p.locator('[data-mdelete]').count()===2);await p.locator('[data-mdelete=web]').click();check('Deletion confirmation describes bindings and preserves file contents',await p.locator('.modal-content').innerText().then(t=>t.includes('Привязки будут убраны')&&t.includes('Файлы на диске сохраняются')));await p.locator('#yes-confirm').click();check('Deleting a source clears table and block bindings while preserving text and other sources',await p.evaluate(()=>{const s=Studio.state,t=s.project.pages[0].nodes[0],c=t.table.cells[0][0];return s.project.materials.length===1&&c.html==='Текст ссылки и <a data-open-material="keep">другой</a>'&&c.text==='Текст ячейки'&&c.materials.join()==='keep'&&!c.sourceOptions.web&&s.project.pages[0].nodes[2].materials.length===0&&t.materials.length===0}));await p.locator('[data-close]').click();await p.keyboard.press('Control+z');check('Ctrl+Z restores a deleted registry record and all its original bindings',await p.evaluate(()=>{const s=Studio.state,c=s.project.pages[0].nodes[0].table.cells[0][0];return s.project.materials.some(m=>m.id==='web')&&c.materials.includes('web')&&c.html.includes('data-open-material="web"')&&!s.project.deletedMaterials?.length}));await p.keyboard.press('Control+y');await p.evaluate(()=>Studio.save());await p.evaluate(()=>Studio.home());await p.locator('[data-recent="v074-test"]').click();await p.waitForSelector('#stage');check('Saved draft does not resurrect a deleted source on reopening',await p.evaluate(()=>!Studio.state.project.materials.some(m=>m.id==='web')));
-await reset();await checkSourceBadge();await checkSourceLeader();await checkViewerAndBorders();await checkDialogClose();await checkInspectorControls();await p.locator('#top-actions [data-action=menu]').click();
+await reset();await checkSourceBadge();await checkSourceLeader();await checkViewerAndBorders();await checkDialogClose();await checkOneTimeMovement();await checkInspectorControls();await p.locator('#top-actions [data-action=menu]').click();
 check('The settings menu is the main toolbar route to reconnect the materials folder',await p.locator('#top-actions [data-action=bind-folder]').count()===0&&await p.locator('.document-command[data-action=bind-folder]').isVisible());
 await p.locator('.modal-overlay').click({position:{x:4,y:4}});
 check('Clicking the backdrop keeps the document menu open',await p.locator('.document-command[data-action=bind-folder]').isVisible());

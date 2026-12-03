@@ -2011,6 +2011,7 @@ Core.materialBadgeAnchor=function(node){
  const anchor=node.materialBadgeAnchor;
  return anchor&&['x','y'].every(key=>Number.isFinite(anchor[key])&&anchor[key]>=0&&anchor[key]<=1)?anchor:null;
 };
+Core.sourceLeaderStyles=Object.freeze({straight:'Прямая',wire:'Плавная',orthogonal:'Ортогональная'});
 Core.junctionNode=function(x,y,id=Core.uid('node')){
  return {id,type:'text',junction:true,title:'',x:x-.01,y:y-.01,w:.02,h:.02,relativeLock:false,materials:[],icons:[]};
 };
@@ -2118,6 +2119,13 @@ Core.openImportedConnections=function(pg){
 };
 Core.previewSize=material=>material?.previewSize&&['w','h'].every(k=>Number.isFinite(material.previewSize[k])&&material.previewSize[k]>0&&material.previewSize[k]<=10000)?material.previewSize:null;
 Core.materialBadgeSize=node=>node.materialBadgeSize&&['w','h'].every(k=>Number.isFinite(node.materialBadgeSize[k])&&node.materialBadgeSize[k]>=20&&node.materialBadgeSize[k]<=1600)?node.materialBadgeSize:null;
+Core.nodeControlScaleRange=[50,250];
+Core.nodeControlOffsetLimit=10000;
+const nodeControlKeys=['status','collapse','label-fold','label-scope','sheet','task'];
+Core.validNodeControl=function(value){
+ return value&&['x','y'].every(key=>Number.isFinite(value[key])&&Math.abs(value[key])<=Core.nodeControlOffsetLimit)&&
+  Number.isFinite(value.scale)&&value.scale>=Core.nodeControlScaleRange[0]&&value.scale<=Core.nodeControlScaleRange[1];
+};
 Core.validatePresentation=function(project){
  const number=(obj,key,min,max,legacyString=false)=>{
   if(obj[key]===undefined)return;
@@ -2143,13 +2151,17 @@ Core.validatePresentation=function(project){
    number(n,'borderWidth',0.5,16);
    if(n.borderStyle!==undefined&&!['solid','dotted','dashed','none'].includes(n.borderStyle))throw Error('Некорректный вид границы блока');
    if(n.materialBadgePosition!==undefined&&!Core.materialBadgePosition(n))throw Error('Некорректное положение плашки источников');
+   if(n.materialBadgeLineStyle!==undefined&&(typeof n.materialBadgeLineStyle!=='string'||!Object.hasOwn(Core.sourceLeaderStyles,n.materialBadgeLineStyle)))throw Error('Некорректный вид линии источников');
    if(n.materialBadgeAnchor!==undefined&&!Core.materialBadgeAnchor(n))throw Error('Некорректная точка крепления плашки источников');
    if(n.materialBadgeSize!==undefined&&!Core.materialBadgeSize(n))throw Error('Некорректный размер плашки источников');
    if(n.materialBadgeMode!==undefined&&!['full','icons','compact','hidden'].includes(n.materialBadgeMode))throw Error('Некорректный режим плашки источников');
    if(n.materialBadgeCompact!==undefined&&typeof n.materialBadgeCompact!=='boolean')throw Error('Некорректный вид плашки источников');
+   if(n.nodeControls!==undefined&&(!n.nodeControls||typeof n.nodeControls!=='object'||Array.isArray(n.nodeControls)||
+    Object.entries(n.nodeControls).some(([key,value])=>!nodeControlKeys.includes(key)||!Core.validNodeControl(value))))throw Error('Некорректный вид значка блока');
    if(n.decisionLabelStyle!==undefined&&!['text','emoji'].includes(n.decisionLabelStyle))throw Error('Некорректный вид подписи выходов условия');
    if(n.table){
     if(n.table.wordWrap!==undefined&&!['words','hyphenate'].includes(n.table.wordWrap))throw Error('Некорректный перенос слов');
+    for(const behavior of Object.values(n.table.rowBehavior||{}))if(behavior?.control!==undefined&&!Core.validNodeControl(behavior.control))throw Error('Некорректный вид значка строки');
     for(const row of n.table.cells||[])for(const cell of row)if(cell)number(cell,'fontSize',...Core.presentationRanges.fontSize);
    }
   }
@@ -2241,13 +2253,43 @@ Core.labelReadiness=function(pg,id){
   const expanded=new Set(folds);expanded.delete(id);
   return {...display(scoped,expanded,compact,folded,options),labelScope:id};
  };
- Core.dragPlan=(pg,selection,...args)=>{
-  const plan=dragPlan(pg,selection,...args),byId=new Map(pg.nodes.map(n=>[n.id,n]));
+ Core.dragPlan=(pg,selection,folds,mode={})=>{
+  if(mode.oneTimeScope)return oneTimeDragPlan(pg,selection,mode.oneTimeScope);
+  const plan=dragPlan(pg,selection,folds,mode),byId=new Map(pg.nodes.map(n=>[n.id,n]));
   for(const id of selection)if(plan.ids.has(id)&&byId.get(id)?.type==='label'&&!plan.locked.includes(id)){
    for(const member of Core.labelMemberIds(pg,id))if(!byId.get(member)?.locked)plan.ids.add(member);
   }
   return plan;
  };
+ function oneTimeDragPlan(pg,selection,scope){
+  const graph=Core.graph(pg),ids=new Set(selection),locked=[...ids].filter(id=>{
+   const node=graph.byId.get(id);
+   return node?.locked||node?.editLocked;
+  });
+  if(scope!=='selection'){
+   const todo=[...ids],visited=new Set(todo);
+   for(let i=0;i<todo.length;i++){
+    const node=graph.byId.get(todo[i]);
+    const next=new Set(graph.adj.get(todo[i]));
+    if(scope==='chain'&&node?.type==='label')for(const id of Core.labelMemberIds(pg,node.id))next.add(id);
+    for(const id of next){
+     if(visited.has(id))continue;
+     visited.add(id);ids.add(id);
+     if(scope==='chain'||graph.byId.get(id)?.junction)todo.push(id);
+    }
+   }
+  }
+  const attachments=new Map();
+  for(const node of pg.nodes)if(node.anchorId&&!node.locked){
+   if(!attachments.has(node.anchorId))attachments.set(node.anchorId,[]);
+   attachments.get(node.anchorId).push(node.id);
+  }
+  for(const id of ids){
+   if(graph.byId.get(id)?.locked)ids.delete(id);
+   else for(const child of attachments.get(id)||[])ids.add(child);
+  }
+  return {ids,locked};
+ }
  Core.normalizeV6=p=>{
   const project=normalize(p);
   for(const pg of project.pages){

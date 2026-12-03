@@ -99,9 +99,19 @@ const project = {
     await p.locator('#development-title').fill('Сделать форму');
     await p.locator('#development-criteria').fill('Принимает описание\nВалидирует поля');
     await p.locator('[data-development-check="0"]').check();
-    await p.locator('#development-state').selectOption('doing');
     await p.locator('#development-apply').click();
-    assert.equal(await p.locator('#nodes [data-node="Сделать"] .task-status-chip').innerText(), 'В работе');
+    const status = p.locator('#nodes [data-node="Сделать"] .task-status-chip');
+    assert.equal(await status.innerText(), 'Запланировано');
+    const badge = await status.boundingBox();
+    const x = badge.x + badge.width / 2, y = badge.y + badge.height / 2;
+    await p.mouse.move(x, y);
+    await p.mouse.down();
+    await p.mouse.move(x + 25, y + 34, { steps: 6 });
+    await p.mouse.up();
+    assert(await p.evaluate(() => {
+      const node = Studio.state.project.pages[0].nodes.find(n => n.id === 'Сделать');
+      return node.x === 120 && node.y === 310 && node.nodeControls.task.x === 25 && node.nodeControls.task.y === 34;
+    }));
 
     await p.evaluate(() => Studio.action('development-tasks'));
     await p.locator('[data-development-state="0"]').selectOption('done');

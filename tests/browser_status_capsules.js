@@ -28,7 +28,7 @@ try{await p.goto('file:///'+B.replaceAll('\\','/')+'/Pipeline-Studio.html');awai
  await p.keyboard.press('Escape');check('Escape closes status details and restores focus without clearing selection',await p.locator('#node-status-popover').count()===0&&await p.locator('[data-node-status=block]').evaluate(el=>document.activeElement===el)&&await p.evaluate(()=>Studio.state.selected.has('block')));
  await p.evaluate(()=>Studio.undo());check('Status change is individually undoable',await p.evaluate(()=>Studio.state.project.pages[0].nodes[0].locked));await p.evaluate(()=>Studio.redo());
  const oldBox=await p.locator('[data-node-status=block]').boundingBox();await p.evaluate(()=>Studio.nudge('ArrowRight',30));const newBox=await p.locator('[data-node-status=block]').boundingBox();check('Capsule follows the node when it moves',Math.abs(newBox.x-oldBox.x-30)<.01&&Math.abs(newBox.y-oldBox.y)<.01);
- for(const z of [.25,.5,1,2]){await p.evaluate(z=>{const s=Studio.state;s.view={x:100,y:190,z};s.selected=new Set(['block']);s.project.pages[0].nodes[0].w=60;Studio.render();},z);const status=await p.locator('[data-node-status=block]').boundingBox(),fold=await p.locator('[data-collapse-node=block]').boundingBox();check('Narrow node controls scale with the diagram and stay separate at zoom '+z,Math.abs(status.height-30*z)<.1&&Math.abs(fold.height-30*z)<.1&&!intersects(status,fold));}
+ for(const z of [.25,.5,1,2]){await p.evaluate(z=>{const s=Studio.state;s.view={x:100,y:190,z};s.selected=new Set(['block']);s.project.pages[0].nodes[0].w=60;Studio.render();},z);const status=await p.locator('[data-node-status=block]').boundingBox(),fold=await p.locator('[data-collapse-node=block]').boundingBox();check('Narrow node controls scale with the diagram and stay separate at zoom '+z,Math.abs(status.height-20*z)<.1&&Math.abs(fold.height-20*z)<.1&&!intersects(status,fold));}
  await p.evaluate(()=>{Studio.state.view={x:80,y:170,z:1};Studio.render()});const ports=await p.locator('[data-node=block] [data-port]').evaluateAll(els=>els.every(el=>{const r=el.getBoundingClientRect(),hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);return hit?.closest('[data-port]')===el;}));check('Status controls do not intercept connection ports',ports);
  await p.locator('[data-node-status=block]').click();const selectedBefore=await p.evaluate(()=>[...Studio.state.selected]);await p.keyboard.press('Escape');check('Opening narrow-node details also preserves selection',await p.evaluate(ids=>JSON.stringify([...Studio.state.selected])===JSON.stringify(ids),selectedBefore));
  await reset();await p.locator('[data-collapse-node=table]').click();check('Whole-chain fold opens all table branches and removes its hidden counter',await p.locator('[data-node=r1-child]').count()===1&&await p.locator('[data-node=r2-child]').count()===1&&await p.locator('[data-collapse-node=table] span').count()===0);await p.locator('[data-collapse-row]').first().click();check('Row fold hides only its own continuation and keeps the shared block',await p.locator('[data-node=r1-child]').count()===0&&await p.locator('[data-node=r2-child]').count()===1&&await p.locator('[data-node=shared]').count()===1);
@@ -40,6 +40,54 @@ try{await p.goto('file:///'+B.replaceAll('\\','/')+'/Pipeline-Studio.html');awai
  await reset();check('Opening another document clears its previous status popover',await p.locator('#node-status-popover').count()===0);
  await p.evaluate(()=>{const s=Studio.state,n=s.project.pages[0].nodes[2];n.editLocked=false;s.selected=new Set([n.id]);s.view={x:30,y:0,z:1};n.y=10;Studio.render()});check('Table controls stay above its header when the table reaches the top of the canvas',await p.locator('[data-node=table]').evaluate(el=>{const r=el.getBoundingClientRect();return el.querySelectorAll('.status-capsule').length===1&&el.querySelectorAll('.relative-badge').length===1&&!el.classList.contains('status-controls-below')&&!el.classList.contains('status-tools-below')&&[...el.querySelectorAll('.status-capsule,.collapse-node,.quick-table-tools')].every(c=>c.getBoundingClientRect().bottom<r.top)}));
  const coarse=await browser.newContext({viewport:{width:1600,height:1000},hasTouch:true,isMobile:true}),touch=await coarse.newPage();touch.on('pageerror',e=>errors.push(e.message));await touch.goto('file:///'+B.replaceAll('\\','/')+'/Pipeline-Studio.html');await touch.waitForSelector('#home-new');await touch.evaluate(async d=>{await Studio.activateDocument(d,{name:'Touch.html'});Studio.state.view={x:50,y:50,z:1};Studio.render()},fixture());check('Touch targets for status and fold controls are at least 44 pixels high',await touch.locator('.status-capsule,.collapse-node').evaluateAll(els=>els.every(el=>el.getBoundingClientRect().height>=44)));await coarse.close();
+ const editable=fixture();
+ editable.pages[0].nodes[0].editLocked=editable.pages[0].nodes[2].editLocked=false;
+ await reset(editable);
+ const capsuleControl=p.locator('[data-node-status=block]'),foldControl=p.locator('[data-collapse-node=block]');
+ const drag=async(el,dx,dy,cancel=false)=>{
+  const {x,y,width,height}=await el.boundingBox(),cx=x+width/2,cy=y+height/2;
+  await p.mouse.move(cx,cy);await p.mouse.down();await p.mouse.move(cx+dx,cy+dy,{steps:5});
+  if(cancel)await p.keyboard.press('Escape');
+  await p.mouse.up();
+ };
+ const initialCapsule=await capsuleControl.boundingBox();
+ await drag(capsuleControl,32,-35);
+ const movedCapsule=await capsuleControl.boundingBox();
+ check('Dragging the movement capsule changes its position without moving the block or opening details',
+  Math.abs(movedCapsule.x-initialCapsule.x-32)<.1&&Math.abs(movedCapsule.y-initialCapsule.y+35)<.1&&
+  await p.locator('#node-status-popover').count()===0&&await p.evaluate(()=>Studio.state.project.pages[0].nodes[0].x===100));
+ await p.evaluate(()=>{Studio.state.view.z=.5;Studio.render()});
+ const initialFold=await foldControl.boundingBox(),initialGlyph=await foldControl.locator('svg').boundingBox();
+ await drag(foldControl,26,-32);
+ const movedFold=await foldControl.boundingBox();
+ check('Dragging a fold control at 50 percent zoom does not unfold the branch',
+  Math.abs(movedFold.x-initialFold.x-26)<.1&&Math.abs(movedFold.y-initialFold.y+32)<.1&&await foldControl.getAttribute('aria-expanded')==='false');
+ await drag(foldControl,30,20,true);
+ const cancelled=await foldControl.boundingBox();
+ check('Escape restores the control position without running its command',Math.abs(cancelled.x-movedFold.x)<.1&&Math.abs(cancelled.y-movedFold.y)<.1&&await foldControl.getAttribute('aria-expanded')==='false');
+ await foldControl.click({button:'right'});
+ const size=p.getByRole('slider',{name:'Размер значка'});
+ await size.press('Home');
+ const smaller=await foldControl.boundingBox(),smallerGlyph=await foldControl.locator('svg').boundingBox();
+ check('Reducing the icon size also shrinks the collapse symbol itself',
+  Math.abs(smaller.height-initialFold.height/2)<.1&&Math.abs(smallerGlyph.height-initialGlyph.height/2)<.1);
+ await p.keyboard.press('Escape');
+ const exported=await p.evaluate(async()=>Studio.parseDocumentText(await Studio.buildDocumentHTML(await Studio.portableProject())));
+ await reset(exported);
+ check('The independent icon settings are restored from HTML',await p.evaluate(()=>{
+  const controls=Studio.state.project.pages[0].nodes[0].nodeControls;
+  return controls.status.x===32&&controls.collapse.x===52&&controls.collapse.y===-64&&controls.collapse.scale===50;
+ }));
+ await foldControl.click({button:'right'});await p.locator('[data-node-control-reset]').click();
+ check('The context command resets both position and size of the chosen icon',Math.abs((await foldControl.boundingBox()).height-20)<.1&&
+  await p.evaluate(()=>{const c=Studio.state.project.pages[0].nodes[0].nodeControls;return !!c.status&&!c.collapse}));
+ await foldControl.press('Enter');
+ check('The fold command remains available from the keyboard',await foldControl.getAttribute('aria-expanded')==='true');
+ const row=p.locator('[data-collapse-row=r1]');
+ await drag(row,-20,12);
+ check('Dragging a table row control preserves the row state and stores its own position',
+  await row.getAttribute('aria-expanded')==='true'&&
+  await p.evaluate(()=>Studio.state.project.pages[0].nodes.find(n=>n.id==='table').table.rowBehavior.r1.control.x===-20));
  check('Status workflows produce no JavaScript errors',errors.length===0);
 }catch(e){await p.screenshot({path:path.join(out,'failure.png')});throw e;}finally{fs.writeFileSync(path.join(B,'qa/browser-status-capsules.json'),JSON.stringify({checks,errors,chromium:browser.version()},null,2));await browser.close();}console.log('TOTAL',checks.length);
 })().catch(e=>{console.error(e);process.exitCode=1});
