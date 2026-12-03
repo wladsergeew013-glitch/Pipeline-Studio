@@ -14,6 +14,35 @@ function app(){
 }
 const deferred=()=>{let resolve;const promise=new Promise(r=>resolve=r);return {promise,resolve}};
 (async()=>{
+ await test('Recent list migrates repeated paths and keeps independent copies and unnamed drafts',async()=>{
+  const a=app();
+  a.context.legacy=[
+   {key:'old',path:'/работа/Схема.html',modified:10},{key:'new',nativePath:'/работа/Схема.html',modified:20,fileDirty:true},
+   {key:'copy',path:'/архив/Схема.html'},{key:'case',path:'/работа/схема.html'},
+   {key:'win-old',nativePath:'D:\\Диплом\\Процесс.html',modified:3},{key:'win-new',path:'d:/диплом/процесс.html',modified:7},
+   {key:'draft1',name:'Процесс.html'},{key:'draft2',name:'Процесс.html'}
+  ];
+  a.run("volatileStore.set('recent-v3',legacy);volatileStore.set('document:old',{title:'Original draft'})");
+  const rows=await a.run('updateRecents()');
+  assert.deepEqual(Array.from(rows,r=>r.key),['new','win-new','copy','case','draft1','draft2']);
+  await a.run("updateRecents(null,'new')");
+  assert.equal((await a.run('updateRecents()')).some(r=>r.path==='/работа/Схема.html'),false);
+  assert.equal(a.run("volatileStore.get('document:old').title"),'Original draft');
+  a.context.duplicates=[
+   {key:'latest-open',path:'/a.html',modified:50},{key:'pending',path:'/a.html',modified:40,fileDirty:true},
+   {key:'written',path:'/b.html',modified:70,exportedAt:60},{key:'superseded',path:'/b.html',modified:40,fileDirty:true}
+  ];
+  assert.deepEqual(Array.from(a.run('distinctRecents(duplicates)'),r=>r.key),['written','pending']);
+ });
+ await test('Opening the same file reuses its draft, keeps pending edits and opens an independent copy',async()=>{
+  const a=app();a.context.disk=project('From disk');
+  const open=path=>a.run('activateDocument(disk,{name:"Процесс.html",nativePath:'+JSON.stringify(path)+',nativeDigest:"first"})');
+  await open('/a/Процесс.html');const key=a.run('DOC.key');
+  a.run("S.project.title='Unsaved text';changed()");await a.run('save()');
+  await open('/b/Процесс.html');assert.notEqual(a.run('DOC.key'),key);
+  await open('/a/Процесс.html');assert.equal(a.run('DOC.key'),key);assert.equal(a.run('S.project.title'),'Unsaved text');
+  assert.equal(a.run('S.fileDirty'),true);assert.equal(a.run("volatileStore.get('recent-v3').length"),2);
+ });
  await test('Recent draft survives two reopens with an older original file',async()=>{
   const a=app(),old=project('Old disk'),fresh=project('Latest draft');a.context.old=old;a.context.fresh=fresh;
   await a.run("recentDocuments=[{key:'recent',name:'Original.html',fileDirty:true}];volatileStore.set('document:recent',fresh);volatileStore.set('recent-v3',recentDocuments);volatileStore.set('handle:recent',{name:'Original.html',queryPermission:async()=> 'granted',getFile:async()=>({text:async()=>JSON.stringify(old)})});");

@@ -1,9 +1,9 @@
 {
-  "baseVersion": "0.7.41",
-  "baseCommit": "9fdb7f8154e67aa273d732d0148cdc38d31bbefe",
+  "baseVersion": "0.7.43",
+  "baseCommit": "63f2d3ad5eba0bfaa30791ae3905f8fde7213d8c",
   "schemaVersion": 6,
   "publicRelease": true,
-  "status": "released",
+  "status": "prerelease",
   "report": "CHANGELOG.md",
   "repository": "https://github.com/wladsergeew013-glitch/Pipeline-Studio"
 }

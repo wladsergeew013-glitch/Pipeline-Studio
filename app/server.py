@@ -9,7 +9,7 @@ from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import urlparse, parse_qs, quote
 from importer import import_drawio
-from release import read_version, render_editor_script
+from release import read_version, read_editor_script
 
 BASE=Path(__file__).resolve().parent
 DATA=Path(os.environ.get('STUDIO_DATA', str(BASE/'data'))).resolve()
@@ -73,9 +73,22 @@ def check_presentation(obj):
         if legacy_string and isinstance(value,str) and re.fullmatch(r'\s*\d+(?:\.\d+)?\s*',value):value=float(value)
         if isinstance(value,bool) or not isinstance(value,(int,float)) or not math.isfinite(value) or not low<=value<=high:raise ValueError('Некорректное поле '+key)
         item[key]=value
+    def field_rect(rect):
+        bounds={'x':0,'y':0,'w':.01,'h':.01}
+        if not isinstance(rect,dict) or not bounds.keys()<=rect.keys():raise ValueError('Некорректное положение поля блока')
+        for key,minimum in bounds.items():number(rect,key,minimum,1)
+        if rect['x']+rect['w']>1.00001 or rect['y']+rect['h']>1.00001:raise ValueError('Поле выходит за границы блока')
     for pg in obj.get('pages',[]):
         for n in pg.get('nodes',[]):
             number(n,'fontSize',1,1000,True)
+            if 'textField' in n:field_rect(n['textField'])
+            fields=n.get('textFields',[])
+            if not isinstance(fields,list) or len(fields)>40:raise ValueError('Некорректные поля блока')
+            ids={'main'}
+            for field in fields:
+                if not isinstance(field,dict) or not isinstance(field.get('id'),str) or not field['id'] or field['id'] in ids or not isinstance(field.get('title'),str) or not isinstance(field.get('html',''),str):
+                    raise ValueError('Некорректное текстовое поле блока')
+                ids.add(field['id']);field_rect(field.get('rect'));number(field,'fontSize',1,1000)
             if 'decisionLabelStyle' in n and n['decisionLabelStyle'] not in ('text','emoji'):raise ValueError('Некорректный вид подписи выходов условия')
             if n.get('table'):
                 t=n['table']
@@ -168,7 +181,8 @@ def used_materials(project):
     for p in project['pages']:
         for n in p['nodes']:
             out.update(n.get('materials',[]))
-            links=MaterialLinks();links.feed(n.get('html') or '');out.update(links.ids)
+            for field in [n,*n.get('textFields',[])]:
+                links=MaterialLinks();links.feed(field.get('html') or '');out.update(links.ids)
             if n.get('imageMaterial'):out.add(n['imageMaterial'])
             for ic in n.get('icons',[]):
                 if ic.get('material'):out.add(ic['material'])
@@ -310,7 +324,7 @@ class Handler(BaseHTTPRequestHandler):
         static=(BASE/'static'/path.lstrip('/')).resolve()
         if not static.is_relative_to((BASE/'static').resolve()):return self.json({'error':'Недопустимый путь'},403)
         if static==BASE/'static'/'app.js':
-            script=render_editor_script(static.read_text('utf-8'),VERSION).encode('utf-8')
+            script=read_editor_script(static.parent,VERSION).encode('utf-8')
             self.send_response(200);self.send_header('Content-Type','text/javascript; charset=utf-8');self.send_header('Content-Length',str(len(script)));self.send_header('X-Content-Type-Options','nosniff');self.send_header('Cache-Control','private, no-cache');self.end_headers()
             if self.command!='HEAD':self.wfile.write(script)
             return

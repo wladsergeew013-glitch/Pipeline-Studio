@@ -18,6 +18,22 @@ function samplePDF(){
  try{
   await p.waitForFunction(()=>Studio.state.project?.title==='STARTUP DOCUMENT'&&!Studio.state.home);check('N13 packaged fresh startup opens its command-line document after editor initialization',await p.evaluate(()=>Studio.state.project.title==='STARTUP DOCUMENT'));await p.evaluate(()=>Studio.closeProject());
   await p.waitForSelector('#home-new');check('Packaged application and editor both report '+version,(await app.evaluate(({app})=>app.getVersion()))===version&&(await p.locator('.version-tag').innerText())===version);
+  const recentKey=await p.locator('[data-recent]').getAttribute('data-recent');
+  await p.evaluate(()=>new Promise((resolve,reject)=>{
+   const open=indexedDB.open('pipeline-studio-v1');
+   open.onsuccess=()=>{
+    const db=open.result,tx=db.transaction('store','readwrite'),store=tx.objectStore('store'),read=store.get('recent-v3');
+    read.onsuccess=()=>{const [r]=read.result;store.put([r,...[1,2,3,4].map(i=>({...r,key:'old-'+i,modified:r.modified-i}))],'recent-v3');};
+    tx.oncomplete=()=>{db.close();resolve();};tx.onabort=()=>reject(tx.error);
+   };open.onerror=()=>reject(open.error);
+  }));
+  await p.reload();await p.locator('#home-open').waitFor();
+  check('Five legacy entries for the same file become one on startup',await p.locator('[data-recent]').count()===1&&await p.locator('[data-recent]').getAttribute('data-recent')===recentKey);
+  await app.evaluate(({dialog},file)=>{dialog.showOpenDialog=async()=>({canceled:false,filePaths:[file]});},startup);
+  for(let i=0;i<2;i++){
+   await p.locator('#home-open').click();await p.waitForSelector('#stage');await p.evaluate(()=>Studio.closeProject());
+  }
+  check('Opening the file twice through the native picker updates the same card',await p.locator('[data-recent]').count()===1&&await p.locator('[data-recent]').getAttribute('data-recent')===recentKey);
   await app.evaluate(({dialog},{source,target})=>{global.reviewPick=source;global.reviewTarget=target;dialog.showOpenDialog=async()=>({canceled:false,filePaths:[global.reviewPick]});dialog.showSaveDialog=async()=>({canceled:false,filePath:global.reviewTarget});},{source,target});
   await p.evaluate(async project=>{await Studio.activateDocument(project);const info=await STUDIO_DESKTOP.call('pick',{});Studio.change(()=>Studio.state.project.materials.push({...info,id:'nested',title:'Nested image',kind:'image',version:1}));await Studio.saveDocument()},fixture());
   check('First native save serializes a nested source from the selected HTML location',read(target).materials[0].path==='materials/diagram.png'&&await p.evaluate(()=>Studio.state.project.materials[0].path==='materials/diagram.png'&&!Studio.state.fileDirty));
@@ -31,7 +47,10 @@ function samplePDF(){
   check('Actual asynchronous native write leaves later edits marked unsaved',read(saveAs).title==='Snapshot written to HTML'&&await p.evaluate(()=>Studio.state.project.title==='Edited during native write'&&Studio.state.fileDirty));
   await p.evaluate(()=>Studio.saveDocument());check('A second native save writes the later edit and clears the dirty state',read(saveAs).title==='Edited during native write'&&await p.evaluate(()=>!Studio.state.fileDirty));
   const moved=path.join(recipient,'Process.html'),movedSource=path.join(recipient,'materials/diagram.png');fs.copyFileSync(target,moved);fs.copyFileSync(source,movedSource);
-  await p.evaluate(()=>Studio.closeProject());await app.evaluate((_,file)=>global.reviewPick=file,moved);await p.locator('#home-open').click();await p.waitForSelector('#stage');
+  await p.evaluate(()=>Studio.closeProject());
+  const paths=await p.locator('.recent-path').evaluateAll(els=>els.map(el=>el.title));
+  check('Save As keeps the same-named original and its new copy in separate folders',paths.includes(target)&&paths.includes(saveAs));
+  await app.evaluate((_,file)=>global.reviewPick=file,moved);await p.locator('#home-open').click();await p.waitForSelector('#stage');
   const resolved=await p.evaluate(()=>Studio.resolveMaterial(Studio.state.project.materials[0]));
   check('Packaged application resolves transferred HTML sources beside the recipient document',resolved===pathToFileURL(movedSource).href&&fs.existsSync(source));
   await p.evaluate(()=>Studio.saveDocument());const transferred=read(moved).materials[0];

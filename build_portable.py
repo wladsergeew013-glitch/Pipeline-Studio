@@ -1,11 +1,11 @@
 """Build the empty Studio application and a separate document; no fonts/CDNs/file payloads."""
 from pathlib import Path
 import json, subprocess, shutil
-from app.release import read_version, render_editor_script
+from app.release import read_version, read_editor_script
 BASE=Path(__file__).parent; STATIC=BASE/'app/static'
 def safe(x): return json.dumps(x,ensure_ascii=False).replace('<','\\u003c').replace('\u2028','\\u2028').replace('\u2029','\\u2029')
 def build_html(project=None,*,version=None):
- css=(STATIC/'style.css').read_text('utf8');core=(STATIC/'core.js').read_text('utf8');app=render_editor_script((STATIC/'app.js').read_text('utf8'),version or read_version(BASE));emoji=(STATIC/'emoji.js').read_text('utf8')
+ css=(STATIC/'style.css').read_text('utf8');core=(STATIC/'core.js').read_text('utf8');app=read_editor_script(STATIC,version or read_version(BASE));emoji=(STATIC/'emoji.js').read_text('utf8')
  scripts='<script>'+emoji+'</script>'
  if project is not None:scripts='<script id="pipeline-document" type="application/json">'+safe(project)+'</script><script>window.STUDIO_DOCUMENT=true;window.PORTABLE_READONLY=true;</script>'+scripts
  else:scripts='<script>window.STUDIO_HOME=true;</script>'+scripts

@@ -17,3 +17,10 @@ def render_editor_script(source, version):
     if source.count(RELEASE_MARKER) != 1:
         raise ValueError('Expected one release placeholder in app.js')
     return source.replace(RELEASE_MARKER, f"const RELEASE='{version}'", 1)
+
+
+def read_editor_script(static_dir, version):
+    importer = (static_dir / 'drawio.js').read_text('utf-8')
+    icons = (static_dir / 'software-icons.js').read_text('utf-8')
+    editor = render_editor_script((static_dir / 'app.js').read_text('utf-8'), version)
+    return "'use strict';\n" + importer + '\n' + icons + '\n' + editor

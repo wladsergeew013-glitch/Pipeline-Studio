@@ -12,7 +12,31 @@ const fixture=()=>({id:'review',format:'pipeline-studio',schemaVersion:6,title:'
    const root=await navigator.storage.getDirectory(),handle=await root.getFileHandle('Review-original.html',{create:true}),writer=await handle.createWritable();await writer.write(Studio.buildDocumentHTML?await Studio.buildDocumentHTML({...project,title:'Old disk content'}):'');await writer.close();
    await Studio.activateDocument(project,{name:handle.name,handle});Studio.change(()=>Studio.state.project.title='Latest browser draft');await Studio.save();window.reviewRecentKey=Studio.document.key;
   },fixture());
+  await p.evaluate(async()=>{
+   await Studio.closeProject();
+   const root=await navigator.storage.getDirectory(),folder=await root.getDirectoryHandle('copies',{create:true});
+   const name='Review-original.html',same=await root.getFileHandle(name),other=await folder.getFileHandle(name,{create:true});
+   await new Promise((resolve,reject)=>{
+    const open=indexedDB.open('pipeline-studio-v1');
+    open.onsuccess=()=>{
+     const db=open.result,tx=db.transaction('store','readwrite'),store=tx.objectStore('store'),read=store.get('recent-v3');
+     read.onsuccess=()=>{
+      const [r]=read.result;
+      store.put(same,'handle:legacy-handle');store.put(other,'handle:separate-copy');
+      store.put([r,{...r,key:'legacy-handle',modified:r.modified-1},{...r,key:'separate-copy',modified:r.modified-2}],'recent-v3');
+     };
+     tx.oncomplete=()=>{db.close();resolve();};tx.onabort=()=>reject(tx.error);
+    };open.onerror=()=>reject(open.error);
+   });
+   await Studio.home();
+  });
+  check('Two browser handles for one file merge while a same-named copy stays visible',await p.locator('[data-recent]').count()===2&&await p.locator('[data-recent="separate-copy"]').count()===1&&await p.locator('[data-recent="legacy-handle"]').count()===0);
   for(let i=0;i<2;i++){await p.evaluate(async()=>{await Studio.closeProject();await Studio.openRecentDocument(window.reviewRecentKey)});check('Browser recent reopen '+(i+1)+' keeps the latest draft and HTML dirty state',await p.evaluate(()=>Studio.state.project.title==='Latest browser draft'&&Studio.state.fileDirty));}
+  await p.evaluate(async()=>{
+   const root=await navigator.storage.getDirectory(),handle=await root.getFileHandle('Review-original.html');
+   await Studio.closeProject();await Studio.openDocumentFile(await handle.getFile(),handle);
+  });
+  check('Opening the same browser file by handle reuses its recent key and pending edits',await p.evaluate(()=>Studio.document.key===window.reviewRecentKey&&Studio.state.project.title==='Latest browser draft'&&Studio.state.fileDirty));
   await p.evaluate(()=>{Studio.state.selected=new Set(['a','b','c']);Studio.render()});await p.keyboard.press('Control+d');
   check('Actual Ctrl+D creates a separate comb',await p.evaluate(()=>{const pg=Studio.state.project.pages[0],copied=pg.buses.find(b=>b.id!=='comb');return pg.nodes.length===6&&pg.edges.length===4&&pg.buses.length===2&&pg.edges.filter(e=>e.bus===copied.id).length===2&&copied.hub!=='a'}));
   await p.evaluate(()=>Studio.undo());check('Duplicating the comb is one undo operation',await p.evaluate(()=>Studio.state.project.pages[0].buses.length===1&&Studio.state.project.pages[0].nodes.length===3));await p.evaluate(()=>Studio.redo());

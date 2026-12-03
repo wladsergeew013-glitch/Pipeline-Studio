@@ -196,14 +196,15 @@ class ReviewServerTests(unittest.TestCase):
                 self.assertEqual(self.editor.call('/api/project','PUT',p)[0],400,(where,value))
 
     def test_14_publication_includes_node_html_and_recursive_preview_dependencies(self):
-        a=self.upload(b'A');b=self.upload(b'B');c=self.upload(b'C');secret=self.upload(b'SECRET')
-        p=self.project();p['pages'][0]['nodes'][0]['html']='<a data-open-material="'+a['id']+'">Source</a>'
+        a=self.upload(b'A');b=self.upload(b'B');c=self.upload(b'C');extra=self.upload(b'Extra');secret=self.upload(b'SECRET')
+        p=self.project();node=p['pages'][0]['nodes'][0];node['html']='<a data-open-material="'+a['id']+'">Source</a>'
+        node['textFields']=[{'id':'extra','title':'Extra','rect':{'x':.1,'y':.2,'w':.5,'h':.2},'html':'<a data-open-material="'+extra['id']+'">Extra</a>'}]
         byid={m['id']:m for m in p['materials']};byid[a['id']]['previewMaterial']=b['id'];byid[b['id']]['previewMaterial']=c['id'];byid[c['id']]['previewMaterial']=a['id']
         self.assertEqual(self.editor.call('/api/project','PUT',p)[0],200)
         pub=self.editor.call('/api/publish','POST')[1]['id'];reader=Client(self.base);reader.call('/api/login','POST',{'password':'review-reader'})
         published=reader.call('/api/published/'+pub)[1];ids={m['id'] for m in published['materials']}
-        self.assertTrue({a['id'],b['id'],c['id']}<=ids);self.assertNotIn(secret['id'],ids)
-        for m in [a,b,c]:self.assertEqual(reader.call('/media/'+m['asset']+'?view='+pub)[0],200)
+        self.assertTrue({a['id'],b['id'],c['id'],extra['id']}<=ids);self.assertNotIn(secret['id'],ids)
+        for m in [a,b,c,extra]:self.assertEqual(reader.call('/media/'+m['asset']+'?view='+pub)[0],200)
         self.assertEqual(reader.call('/media/'+secret['asset']+'?view='+pub)[0],404)
 
     def test_15_session_reports_repository_version(self):

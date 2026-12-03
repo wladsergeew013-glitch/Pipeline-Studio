@@ -25,7 +25,7 @@ try{
  await p.evaluate(()=>Studio.registry('block'));const ids=[];for(const file of files){await p.locator('#material-new-link').click();await p.locator('#mat-file-pick').click();await p.waitForFunction(()=>!document.querySelector('#mat-save').disabled);assert.equal(await p.locator('#mat-file-path').innerText(),file);await p.locator('#mat-save').click();await p.waitForSelector('#registry-body');ids.push(await p.evaluate(name=>Studio.state.project.materials.find(m=>m.filename===name).id,path.basename(file)));}check('All six file types save real paths and app links automatically',await p.evaluate(()=>Studio.state.project.materials.length===6&&Studio.state.project.materials.every(m=>m.nativePath&&m.nativeOpenURL.startsWith('pipelinestudio://open?')&&!m.asset)));check('Desktop attaches originals without blob copies',await p.evaluate(()=>Studio.document.urls.size===0&&Studio.document.sessionFiles.size===0));
  await p.locator('#material-check').click();await p.waitForFunction(()=>!document.querySelector('#material-check').disabled);check('Desktop verifies availability inline without any host',await p.locator('.state-ok').count()===6&&requests.length===0);
  check('The portable application includes a LibreOffice converter',await p.evaluate(async()=>(await STUDIO_DESKTOP.call('office-viewer-settings')).previewBundled));
- const office=ids.slice(1,4),previewURLs=[];
+ const office=ids.slice(1,4),previewURLs=[];let wordPreviewSize;
  const format=p.locator('[data-registry-filter=format]'),search=p.locator('#registry-search');
  for(const [index,id] of office.entries()){
   const original=files[index+1],before=fs.readFileSync(original);
@@ -46,6 +46,7 @@ try{
    }));
    const x=grip.x+grip.width/2,y=grip.y+grip.height/2;
    await p.mouse.move(x,y);await p.mouse.down();await p.mouse.move(x-100,y-70,{steps:6});await p.mouse.up();
+   await p.waitForFunction(()=>!document.querySelector('.office-preview-dialog.modal-dragging'));
    const resized=await viewer.boundingBox();
    await p.locator('.modal-overlay').click({position:{x:4,y:4}});
    const frame=viewer.locator('iframe'),frameBox=await frame.boundingBox(),afterClick=await viewer.boundingBox();
@@ -55,12 +56,17 @@ try{
    const nextGrip=await viewer.locator('.dialog-size-grip').boundingBox();
    await p.mouse.move(nextGrip.x+8,nextGrip.y+8);await p.mouse.down();
    await p.mouse.move(nextGrip.x+8-(resized.width-500),nextGrip.y+8,{steps:6});await p.mouse.up();
+   await p.waitForFunction(()=>!document.querySelector('.office-preview-dialog.modal-dragging'));
    check('The preview commands wrap below the title and close button in a narrow dialog',await viewer.evaluate(dialog=>{
     const actions=dialog.querySelector('.preview-actions').getBoundingClientRect();
     const close=dialog.querySelector('[data-close]').getBoundingClientRect();
     const box=dialog.getBoundingClientRect();
     return box.width<=502&&actions.top>=close.bottom&&actions.left>=box.left&&actions.right<=box.right;
    }));
+   wordPreviewSize=await viewer.boundingBox();
+  }else{
+   const box=await viewer.boundingBox();
+   check('The '+path.extname(original)+' source opens with its own preview size',box.width>wordPreviewSize.width);
   }
   await viewer.getByRole('button',{name:'Открыть оригинал'}).click();await p.locator('#office-preview-back').click();
   if(index===0){
@@ -73,6 +79,8 @@ try{
  const file=files[1],id=office[0];
  const openWord=async()=>{await p.locator('[data-mopen="'+id+'"]').click();const frame=p.locator('.office-preview-dialog iframe');await frame.waitFor({timeout:95000});return frame.getAttribute('src')};
  check('An unchanged Office file reuses its PDF preview',await openWord()===previewURLs[0]);
+ const reopened=await p.locator('.office-preview-dialog').boundingBox();
+ check('The Word source also restores its window after viewing other Office files',reopened.width===wordPreviewSize.width&&reopened.height===wordPreviewSize.height);
  await p.keyboard.press('Escape');
  const info=fs.statSync(file);fs.utimesSync(file,info.atime,new Date(info.mtimeMs+10000));
  check('An updated Office file regenerates its preview',await openWord()!==previewURLs[0]);
@@ -83,7 +91,7 @@ try{
  await p.locator('[data-mopen="'+ids[5]+'"]').click();await p.waitForFunction(()=>document.querySelector('.viewer-img')?.naturalWidth===1280);check('Desktop image loads directly at original dimensions',await p.locator('.viewer-img').getAttribute('src').then(s=>s.startsWith('file:')));await p.locator('[data-close]').click();
  const moved=path.join(base,'Moved.png');fs.renameSync(files[5],moved);await p.locator('#material-check').click();await p.waitForFunction(()=>!document.querySelector('#material-check').disabled);check('Desktop detects moved original after viewing it',await p.locator('[data-registry-id="'+ids[5]+'"].source-missing').count()===1);await app.evaluate((_,moved)=>global.studioQA.queue.push(moved),moved);await p.locator('[data-mreplace="'+ids[5]+'"]').click();await p.locator('#mat-file-pick').click();await p.waitForFunction(()=>document.querySelector('#mat-file-path').textContent.endsWith('Moved.png'));await p.locator('#mat-save').click();check('Desktop replacement preserves ID and attachments',await p.evaluate(id=>Studio.state.project.pages[0].nodes[0].materials.includes(id)&&Studio.state.project.materials.find(m=>m.id===id).nativePath.endsWith('Moved.png'),ids[5]));
  await p.locator('#registry-search').fill('Word');await p.locator('[data-medit]').click();await p.keyboard.press('Escape');check('Desktop source editor returns to filtered materials',await p.locator('#registry-search').inputValue()==='Word');await p.locator('#registry-search').fill('');await p.locator('.modal-overlay').click({position:{x:4,y:4}});check('Desktop materials remain open after outside click',await p.locator('#registry-body').isVisible());await publicShot(p.locator('.modal'),path.join(imageDir,'materials.png'));await p.locator('[data-close]').click();
- await p.locator('#nodes [data-source-grip=block]').focus();await p.keyboard.press('Shift+ArrowDown');
+ await p.locator('#nodes .material-badges[data-source-owner=block]').focus();await p.keyboard.press('Shift+ArrowDown');
  await p.keyboard.press('Control+s');await p.waitForFunction(()=>!Studio.state.fileDirty);const html=fs.readFileSync(source,'utf8'),saved=JSON.parse(html.match(/<script id="pipeline-document" type="application\/json">(.*?)<\/script>/s)[1]);check('Desktop saves real HTML with full paths and signed app links',saved.materials.every(m=>m.nativePath&&m.nativeOpenURL.startsWith('pipelinestudio://'))&&!html.includes('window.STUDIO_NATIVE='));
  check('Desktop saves the moved source badge in the authoring HTML',!!saved.pages[0].nodes[0].materialBadgePosition&&await p.locator('#nodes [data-node=block] .material-badges.is-floating').isVisible());
  const before=(await app.evaluate(()=>global.studioQA.opened)).length,uri=saved.materials.find(m=>m.id===ids[1]).nativeOpenURL;dispatchOriginal(uri,env);await p.waitForTimeout(150);check('A second launch opens signed original in the running app',(await app.evaluate(()=>global.studioQA.opened)).length===before+1);

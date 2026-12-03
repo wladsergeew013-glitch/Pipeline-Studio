@@ -8,7 +8,7 @@ const doc=()=>({id:'v074',format:'pipeline-studio',schemaVersion:6,title:'Про
 const reset=async(readOnly=false)=>p.evaluate(async({d,readOnly})=>{const s=Studio.state;s.dirty=false;s.visibility={status:true,lock:true,relative:true,icons:true};await Studio.activateDocument(d,{name:'Test-0.7.4.html',key:'v074-test',readOnly});s.view={x:20,y:20,z:1};s.rightHidden=false;Studio.render()},{d:doc(),readOnly});
 const select=async id=>p.evaluate(id=>{const s=Studio.state;s.selected=new Set([id]);s.selectedEdge=null;s.selectedEdges.clear();Studio.render()},id);
 async function checkSourceBadge(){
- const block=p.locator('#nodes [data-node=block]'),badge=block.locator('.material-badges'),grip=block.locator('[data-source-grip]');
+ const block=p.locator('#nodes [data-node=block]'),badge=block.locator('.material-badges'),surface=badge.locator('.source-count');
  const savedPosition=()=>p.evaluate(()=>Studio.state.project.pages[0].nodes.find(n=>n.id==='block').materialBadgePosition);
  await p.evaluate(()=>{
   const s=Studio.state;
@@ -18,7 +18,7 @@ async function checkSourceBadge(){
  });
  const original=await badge.boundingBox(),originalBlock=await block.boundingBox();
  const drag=async()=>{
-  const handle=await grip.boundingBox(),x=handle.x+handle.width/2,y=handle.y+handle.height/2;
+  const handle=await surface.boundingBox(),x=handle.x+handle.width/2,y=handle.y+handle.height/2;
   await p.mouse.move(x,y);await p.mouse.down();await p.mouse.move(x-100,y+125,{steps:10});
  };
  await drag();
@@ -30,25 +30,25 @@ async function checkSourceBadge(){
  check('A source badge can sit outside its locked oval while the block stays put',!!position&&placed.y>originalBlock.y+originalBlock.height&&
   Math.abs(placed.x-original.x+100)<2&&Math.abs(placed.y-original.y-125)<2&&
   JSON.stringify(await block.boundingBox())===JSON.stringify(originalBlock));
- await badge.locator('.source-summary').click();
+ await badge.locator('.source-caption').dblclick();
  check('The repositioned badge still opens the linked sources',await p.getByRole('dialog',{name:'Источники блока'}).isVisible());
  await p.locator('[data-close]').click();
  await p.keyboard.press('Control+z');
  check('A single undo restores the original position',await savedPosition()===undefined);
  await p.keyboard.press('Control+y');
- const toggle=badge.locator('[data-source-toggle]');
- await toggle.click();
+ const toggle=async()=>{await badge.click({button:'right'});await p.locator(await badge.locator('.source-summary-icon').count()?'[data-badge-command=full]':'[data-badge-command=compact]').click();};
+ await toggle();
  check('The compact mode shows a single sources icon at the same saved position',await badge.locator('.source-summary-icon').isVisible()&&
   await badge.locator('.source-count').count()===0&&Math.abs((await badge.boundingBox()).x-placed.x)<1&&
-  Math.abs((await badge.boundingBox()).y-placed.y)<1&&await toggle.getAttribute('aria-expanded')==='false');
- await badge.locator('.source-summary-icon').click();
+  Math.abs((await badge.boundingBox()).y-placed.y)<1);
+ await badge.locator('.source-summary-icon').dblclick();
  check('The compact icon opens the same list',await p.getByRole('dialog',{name:'Источники блока'}).isVisible());
  await p.locator('[data-close]').click();
- await toggle.click();
+ await toggle();
  check('Expanding restores the detailed badge without changing its position',await badge.locator('.source-count').count()===1&&
-  await toggle.getAttribute('aria-expanded')==='true'&&JSON.stringify(await savedPosition())===JSON.stringify(position));
- await toggle.click();
- await grip.focus();await p.keyboard.press('Shift+ArrowLeft');
+  JSON.stringify(await savedPosition())===JSON.stringify(position));
+ await toggle();
+ await badge.focus();await p.keyboard.press('Shift+ArrowLeft');
  const compactPosition=await savedPosition();
  check('The compact badge can also be moved',compactPosition.x===position.x-20&&compactPosition.y===position.y);
  await p.evaluate(async()=>{
@@ -57,13 +57,99 @@ async function checkSourceBadge(){
   await Studio.activateDocument(Studio.parseDocumentText(html),{name:'Sources.html',readOnly:true});
  });
  check('The HTML reader keeps the saved badge position and compact mode',JSON.stringify(await savedPosition())===JSON.stringify(compactPosition)&&
-  await badge.locator('.source-summary-icon').isVisible()&&await grip.count()===0);
+  await badge.locator('.source-summary-icon').isVisible()&&await badge.locator('.source-badge-tools').count()===0);
  await reset();
  const table=p.locator('#nodes [data-node=table]'),tableHeight=(await table.boundingBox()).height;
- await table.locator('[data-source-grip]').focus();await p.keyboard.press('Shift+ArrowDown');
+ await table.locator('.material-badges').focus();await p.keyboard.press('Shift+ArrowDown');
  check('Moving a table badge leaves its table geometry intact',await table.locator('.material-badges.is-floating').isVisible()&&Math.abs((await table.boundingBox()).height-tableHeight)<1);
- await table.locator('.table-title').click({button:'right'});await p.locator('[data-context=reset-source-badge]').click();
+ await table.locator('.material-badges').click({button:'right'});await p.locator('[data-badge-command=reset]').click();
  check('The block context menu resets the source badge',await table.locator('.material-badges.is-floating').count()===0);
+ await badge.click({button:'right'});await p.locator('[data-badge-command=icons]').click();
+ await badge.click({button:'right'});await p.locator('[data-badge-command=hidden]').click();
+ check('The badge disappears after hiding it for this block',await badge.count()===0);
+ await block.locator('.node-label').click({button:'right'});await p.locator('[data-context=show-source-badge]').click();
+ check('The block context menu returns a hidden badge in its previous mode',await badge.locator('.source-count').isVisible()&&await badge.evaluate(el=>el.classList.contains('is-icons')));
+ await p.evaluate(()=>{Studio.state.visibility.sources=false;Studio.render();});
+ await select('block');await p.locator('[data-source-show=block]').click();
+ check('Show badge also restores its visibility if the global source layer was off',await badge.isVisible());
+
+ await reset();
+}
+async function checkSourceLeader(){
+ await reset();
+ const block=p.locator('#nodes [data-node=block]'),badge=block.locator('.material-badges'),line=p.locator('[data-source-leader=block] path');
+ const model=()=>p.evaluate(()=>{const pg=Studio.state.project.pages[0];return {anchor:pg.nodes.find(n=>n.id==='block').materialBadgeAnchor,links:pg.edges.length};});
+ const begin=async()=>{await badge.click({button:'right'});await p.locator('[data-badge-command=leader]').click();};
+ const before=await model(),box=await block.boundingBox();
+ await begin();await p.mouse.move(box.x+box.width*.34,box.y+2);
+ await p.keyboard.press('Escape');
+ check('Cancelling anchor placement leaves no line or stored point',await line.count()===0&&!(await model()).anchor);
+ await begin();await p.mouse.click(box.x+box.width*.34,box.y+2);
+ const first=await model();
+ check('The source badge attaches to a point between the ports without changing the links',first.links===before.links&&Math.abs(first.anchor.x-.34)<.02&&first.anchor.y<.03&&await line.count()===1);
+ await badge.focus();const grab=p.locator('[data-source-anchor=block]'),grip=await grab.boundingBox();
+ const x=grip.x+grip.width/2,y=grip.y+grip.height/2;
+ await p.mouse.move(x,y);await p.mouse.down();await p.mouse.move(box.x+box.width-1,box.y+box.height*.65,{steps:10});await p.mouse.up();
+ const moved=await model();
+ check('Dragging the anchor moves it from the top to an arbitrary point on the right',moved.anchor.x>.97&&Math.abs(moved.anchor.y-.65)<.03);
+ const oldLine=await line.getAttribute('d');
+ await p.evaluate(()=>{Studio.change(()=>{const n=Studio.state.project.pages[0].nodes.find(n=>n.id==='block');n.w+=100;n.x-=40;});});
+ check('The leader follows the block geometry and stays visible after moving',await line.getAttribute('d')!==oldLine);
+ await p.evaluate(async()=>{
+  const html=await Studio.buildDocumentHTML(await Studio.portableProject());
+  await Studio.activateDocument(Studio.parseDocumentText(html),{name:'Sources with leader.html',readOnly:true});
+ });
+ check('Saved HTML keeps a visible leader and the same anchor',await line.count()===1&&JSON.stringify((await model()).anchor)===JSON.stringify(moved.anchor));
+ await reset();
+ await p.evaluate(()=>{Studio.change(()=>{Studio.state.project.pages[0].nodes.find(n=>n.id==='block').shape='oval';});});
+ const oval=await block.boundingBox();
+ await begin();await p.mouse.click(oval.x+oval.width*.76,oval.y+oval.height*.1);
+ const curve=(await model()).anchor;
+ check('The anchor follows the actual ellipse outline',Math.abs((curve.x-.5)**2+(curve.y-.5)**2-.25)<.008);
+ await badge.click({button:'right'});await p.locator('[data-badge-command=detach-leader]').click();
+ check('Removing an anchor leaves the source badge and the original workflow links',await badge.isVisible()&&await line.count()===0&&(await model()).links===before.links);
+ await reset();
+}
+async function checkViewerAndBorders(){
+ await p.evaluate(()=>{
+  const s=Studio.state,pg=s.project.pages[0];
+  for(const id of ['photo','sketch'])s.project.materials.push({id,kind:'image',title:id==='photo'?'Фото':'Эскиз',url:'https://example.invalid/'+id+'.png',version:1});
+  pg.nodes.find(n=>n.id==='block').materials=['photo','sketch'];
+  pg.nodes.find(n=>n.id==='table').materials=['photo'];
+  Studio.render();
+ });
+ await p.route('https://example.invalid/*.png',route=>route.fulfill({contentType:'image/png',body:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j02AAAAAASUVORK5CYII=','base64')}));
+ const viewer=p.locator('.material-preview');
+ const open=async(node,id)=>{
+  await p.locator('#nodes [data-node="'+node+'"] .source-count[data-material-id="'+id+'"]').click();
+  await viewer.locator('.viewer-img').waitFor();
+  return viewer.boundingBox();
+ };
+ const resize=async(...keys)=>{
+  await viewer.locator('.dialog-size-grip').focus();
+  for(const key of keys)await p.keyboard.press(key);
+  const box=await viewer.boundingBox();await p.keyboard.press('Escape');return box;
+ };
+ const sameSize=(a,b)=>a.width===b.width&&a.height===b.height;
+ const initial=await open('block','photo'),photo=await resize('ArrowLeft','ArrowUp');
+ const fresh=await open('block','sketch'),sketch=await resize('ArrowUp','ArrowUp');
+ const restoredSketch=await open('block','sketch');await p.keyboard.press('Escape');
+ check('Each source in a block recalls its own preview size',sameSize(initial,fresh)&&photo.width<initial.width&&sketch.height<photo.height&&sameSize(restoredSketch,sketch));
+ const shared=await open('table','photo');await p.keyboard.press('Escape');
+ await p.evaluate(()=>Studio.registry());await p.locator('[data-mopen="photo"]').click();await viewer.locator('.viewer-img').waitFor();
+ check('The same source recalls its size from another block and from the materials registry',sameSize(shared,photo)&&sameSize(await viewer.boundingBox(),photo));
+ await p.keyboard.press('Escape');await p.locator('.registry').waitFor();await p.keyboard.press('Escape');
+ await p.locator('[data-action=visibility-menu]').click();await p.locator('#visibility-sources').uncheck();
+ check('The view setting hides source badges across the sheet',await p.locator('#nodes .material-badges').count()===0);
+ await p.locator('#visibility-sources').check();await p.locator('[data-action=visibility-menu]').click();
+ await select('block');
+ const appearance=p.locator('[data-section$=":appearance"]');if(!await appearance.evaluate(el=>el.open))await appearance.locator('summary').click();
+ await p.locator('#node-border-style').selectOption('dashed');await p.locator('#node-border-width').fill('4');await p.locator('#node-border-width').press('Tab');
+ check('Block border style and width apply to the canvas',await p.locator('#nodes [data-node=block]').evaluate(el=>getComputedStyle(el).borderTopStyle==='dashed'&&getComputedStyle(el).borderTopWidth==='4px'));
+ await p.evaluate(()=>{Studio.state.project.pages[0].nodes.find(n=>n.id==='block').shape='oval';Studio.render();});
+ check('An ellipse renders its configured outline',await p.locator('#nodes [data-node=block] ellipse').first().evaluate(el=>getComputedStyle(el).strokeWidth==='4px'&&getComputedStyle(el).strokeDasharray!=='none'));
+ await p.evaluate(()=>{const n=Studio.state.project.pages[0].nodes.find(n=>n.id==='block');n.customBlock=Studio.Core.clone(Studio.Core.blockExamples[0]);n.stroke='#9a2451';Studio.render();});
+ check('A custom polygon uses the configured width, dashes and color',await p.locator('#nodes [data-node=block] .block-outline polygon').evaluate(el=>{const style=getComputedStyle(el);return style.strokeWidth==='4px'&&style.strokeDasharray!=='none'&&style.stroke==='rgb(154, 36, 81)';}));
  await reset();
 }
 async function checkDialogClose(){
@@ -126,7 +212,7 @@ check('All node types place lock and relative marks together above their left ed
 const before=await p.evaluate(()=>JSON.stringify(Studio.state.project));await p.locator('#dock [data-action=visibility-menu]').click();await p.locator('#visibility-status').uncheck();check('Visibility switch hides every state row without changing document data',await p.locator('.node-state-icons').count()===0&&await p.evaluate(()=>JSON.stringify(Studio.state.project))===before);await p.locator('#visibility-status').check();await p.locator('#visibility-lock').uncheck();check('Individual visibility switches can keep relative marks while hiding locks',await p.locator('#nodes .node-lock').count()===0&&await p.locator('#nodes .relative-badge').count()===3);await p.locator('#visibility-icons').uncheck();check('Attached block icons can be hidden independently',await p.locator('#nodes .icon-object').count()===0);await p.waitForTimeout(100);await p.reload();await p.waitForSelector('#home-new');await p.evaluate(async d=>{await Studio.activateDocument(d,{name:'Test-0.7.4.html',key:'v074-test'});Studio.render()},doc());check('Visibility preferences survive application restart',await p.locator('#nodes .node-lock').count()===0&&await p.locator('#nodes .icon-object').count()===0&&await p.locator('#nodes .relative-badge').count()===3);
 await reset();await p.evaluate(()=>Studio.showNodeMaterials(Studio.state.project.pages[0].nodes[2]));check('Source window uses a short fixed heading and shows the full block text below',await p.locator('.modal-head h2').innerText()==='Источники блока'&&await p.locator('.sources-context').innerText().then(t=>t.includes('Дополнительное пояснение без обрезания.'))&&await p.locator('.modal-head h2').evaluate(el=>el.scrollHeight<=el.clientHeight+1));check('Long source titles wrap fully without a truncated chip',await p.locator('.sources-list .file-chip-name').evaluate(el=>getComputedStyle(el).whiteSpace==='normal'&&el.scrollWidth<=el.clientWidth+1&&el.innerText.endsWith('Дополнительное пояснение без обрезания.')));const initial=await p.locator('.sources-dialog').boundingBox(),grip=await p.locator('.dialog-size-grip').boundingBox();await p.mouse.move(grip.x+5,grip.y+5);await p.mouse.down();await p.mouse.move(grip.x+140,grip.y+100,{steps:7});await p.mouse.up();const expanded=await p.locator('.sources-dialog').boundingBox();check('Source window can be resized in both dimensions',expanded.width>initial.width+100&&expanded.height>initial.height+60);await p.screenshot({path:path.join(B,'qa/v074-sources.png')});await p.locator('[data-close]').click();await p.evaluate(()=>Studio.showNodeMaterials(Studio.state.project.pages[0].nodes[2]));const restored=await p.locator('.sources-dialog').boundingBox();check('Source window remembers its chosen dimensions',Math.abs(restored.width-expanded.width)<2&&Math.abs(restored.height-expanded.height)<2);await p.locator('.dialog-size-grip').focus();await p.keyboard.press('ArrowRight');check('Resize grip supports keyboard adjustment',Math.abs((await p.locator('.sources-dialog').boundingBox()).width-restored.width-20)<2);await p.locator('[data-close]').click();
 await p.evaluate(()=>Studio.registry());check('Material registry provides a delete button for each source',await p.locator('[data-mdelete]').count()===2);await p.locator('[data-mdelete=web]').click();check('Deletion confirmation describes bindings and preserves file contents',await p.locator('.modal-content').innerText().then(t=>t.includes('Привязки будут убраны')&&t.includes('Файлы на диске сохраняются')));await p.locator('#yes-confirm').click();check('Deleting a source clears table and block bindings while preserving text and other sources',await p.evaluate(()=>{const s=Studio.state,t=s.project.pages[0].nodes[0],c=t.table.cells[0][0];return s.project.materials.length===1&&c.html==='Текст ссылки и <a data-open-material="keep">другой</a>'&&c.text==='Текст ячейки'&&c.materials.join()==='keep'&&!c.sourceOptions.web&&s.project.pages[0].nodes[2].materials.length===0&&t.materials.length===0}));await p.locator('[data-close]').click();await p.keyboard.press('Control+z');check('Ctrl+Z restores a deleted registry record and all its original bindings',await p.evaluate(()=>{const s=Studio.state,c=s.project.pages[0].nodes[0].table.cells[0][0];return s.project.materials.some(m=>m.id==='web')&&c.materials.includes('web')&&c.html.includes('data-open-material="web"')&&!s.project.deletedMaterials?.length}));await p.keyboard.press('Control+y');await p.evaluate(()=>Studio.save());await p.evaluate(()=>Studio.home());await p.locator('[data-recent="v074-test"]').click();await p.waitForSelector('#stage');check('Saved draft does not resurrect a deleted source on reopening',await p.evaluate(()=>!Studio.state.project.materials.some(m=>m.id==='web')));
-await reset();await checkSourceBadge();await checkDialogClose();await checkInspectorControls();await p.locator('#top-actions [data-action=menu]').click();
+await reset();await checkSourceBadge();await checkSourceLeader();await checkViewerAndBorders();await checkDialogClose();await checkInspectorControls();await p.locator('#top-actions [data-action=menu]').click();
 check('The settings menu is the main toolbar route to reconnect the materials folder',await p.locator('#top-actions [data-action=bind-folder]').count()===0&&await p.locator('.document-command[data-action=bind-folder]').isVisible());
 await p.locator('.modal-overlay').click({position:{x:4,y:4}});
 check('Clicking the backdrop keeps the document menu open',await p.locator('.document-command[data-action=bind-folder]').isVisible());

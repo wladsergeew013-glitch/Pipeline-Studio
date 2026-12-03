@@ -447,7 +447,7 @@ function spaceBranches(pg,nodes,compact,options={}){
  const raw=new Map(pg.nodes.map(n=>[n.id,effective(n)])),shown=new Map(nodes.map(n=>[n.id,n])),offsets=new Map(pg.nodes.map(n=>[n.id,{x:0,y:0}]));
  const conflicts=[];if(options.autoSpace===false&&!compact)return {offsets,conflicts,units:[]};
  const units=layoutUnits(pg),gap=Number.isFinite(options.branchGap)?Math.max(24,options.branchGap):64;
- const annotation=n=>n.type==='label'||n.type==='comment'||n.type==='note'&&!n.flowNode;const forkOffsets=new Map(),g=graph(pg);const locked=nodes.filter(n=>n.locked&&!n.anchorId&&!annotation(n));const placed=[...locked];
+ const annotation=n=>n.junction||n.type==='label'||n.type==='comment'||n.type==='note'&&!n.flowNode;const forkOffsets=new Map(),g=graph(pg);const locked=nodes.filter(n=>n.locked&&!n.anchorId&&!annotation(n));const placed=[...locked];
  function packForks(list){
   if(!compact||!options.hidden?.size)return;
   const local=new Set(list.map(n=>n.id));
@@ -658,6 +658,7 @@ function shapePort(n,p,outline,custom){
 function ports(n){
  if(n._resizePorts)return n._resizePorts;
  const ps=prev.ports(n).map(p=>({...p}));
+ if(n.junction)return ps.map(p=>({...p,x:.5,y:.5}));
  if(n.table){const m=tableMetrics(n),height=n.h||m.total;
   for(const p of ps){
    if(p.rowId){
@@ -686,6 +687,7 @@ function port(n,id,fallback='right'){return ports(n||{}).find(p=>p.id===id)||por
 function endpoint(n,id,fallback='right'){const p=port(n,id,fallback);return {x:n.x+n.w*p.x,y:n.y+n.h*p.y,side:p.side};}
 function samePort(n,a,b,fallback='right'){const p=port(n,a,fallback),q=port(n,b,fallback);return p.side===q.side&&Math.abs(p.x-q.x)+Math.abs(p.y-q.y)<.005;}
 function visiblePorts(n,edges=[]){
+ if(n.junction)return [];
  let ps=ports(n),cfg=n.portConfig||(n.table?{body:['left'],rows:['right']}:{body:['left','right','top','bottom']});
  ps=ps.filter(p=>p.rowId?!!n.table&&!n.tableFolded&&(n.table.rowIds||[]).includes(p.rowId)&&(!n._tableClassView||n._tableClassView.rowIds.has(p.rowId))&&(cfg.rows||[]).includes(p.side):(cfg.body||[]).includes(p.side)&&(!n.table||p.id===p.side));
  const result=[];for(const p of ps){if(result.some(q=>samePort(n,q.id,p.id)))continue;
@@ -1098,7 +1100,16 @@ Object.assign(C,{cellMaterialIds,initTable,tableAxis,mergeTable,splitTable,table
   ps.splice(index,2);const joined=[];for(const p of ps){const last=joined.at(-1);if(last&&Math.abs(p.x-last.x)>.001&&Math.abs(p.y-last.y)>.001){const before=joined.at(-2);joined.push(before&&Math.abs(last.x-before.x)<.001?{x:last.x,y:p.y}:{x:p.x,y:last.y});}joined.push(p);}const inner=simplify(joined).slice(1,-1),s=ps[0];if(inner.length){out.manualRoute=inner.map(p=>({dx:p.x-s.x,dy:p.y-s.y}));out.manualRouteMode='polyline';}return out;
  }
  // Try short routes with variable clearance before the fixed-stub fallback.
- function edgePath(e,ns){if(e.manualRouteMode==='polyline'&&e.manualRoute?.length&&e.style!=='straight'){
+ function edgePath(e,ns){
+  if(!e.proxy&&e.style!=='straight'&&(e.manualRouteMode==='imported'&&e.manualRoute?.length||e.manualRouteMode==='junction'&&Array.isArray(e.manualRoute))){
+   const a=ns.get(e.source),b=ns.get(e.target);if(!a||!b)return null;
+   const start=C.endpoint(a,e.sourcePort,'right'),end=C.endpoint(b,e.targetPort,'left');
+   const points=[start,...e.manualRoute.map(p=>({x:start.x+p.dx,y:start.y+p.dy})),end];
+   const route=C.pathData(simplify(points));
+   if(e.style==='wire')route.d=C.roundedPath(route.points);
+   return route;
+  }
+  if(e.manualRouteMode==='polyline'&&e.manualRoute?.length&&e.style!=='straight'){
   const a=ns.get(e.source),b=ns.get(e.target);if(!a||!b)return null;const s=C.endpoint(a,e.sourcePort,'right'),t=C.endpoint(b,e.targetPort,'left'),points=[s,...e.manualRoute.map(p=>({x:s.x+p.dx,y:s.y+p.dy}))];const last=points.at(-1);if(Math.abs(last.x-t.x)>.001&&Math.abs(last.y-t.y)>.001)points.push(['left','right'].includes(t.side)?{x:last.x,y:t.y}:{x:t.x,y:last.y});points.push(t);const r=C.pathData(simplify(points)),sv=vectors[s.side],tv=vectors[t.side];
   const crosses=(u,v,n)=>Math.abs(u.x-v.x)<.001?u.x>n.x+.5&&u.x<n.x+n.w-.5&&Math.max(u.y,v.y)>n.y+.5&&Math.min(u.y,v.y)<n.y+n.h-.5:u.y>n.y+.5&&u.y<n.y+n.h-.5&&Math.max(u.x,v.x)>n.x+.5&&Math.min(u.x,v.x)<n.x+n.w-.5;
   if(e.source!==e.target&&r.points.length>1&&((r.points[1].x-s.x)*sv.x+(r.points[1].y-s.y)*sv.y<=0||(r.points.at(-2).x-t.x)*tv.x+(r.points.at(-2).y-t.y)*tv.y<=0||r.points.length>2&&Math.hypot(r.points.at(-2).x-t.x,r.points.at(-2).y-t.y)<18||r.points.slice(1).some((v,i)=>crosses(r.points[i],v,a)||crosses(r.points[i],v,b)))){const auto={...e};delete auto.manualRoute;delete auto.manualRouteMode;delete auto.waypoints;return edgePath(auto,ns);}if(e.style==='wire')r.d=C.roundedPath(r.points);return r;
@@ -1122,7 +1133,7 @@ Object.assign(C,{cellMaterialIds,initTable,tableAxis,mergeTable,splitTable,table
    const points=[s,sp,...ps.slice(1,-1),tp,t].filter((v,i,all)=>!i||Math.hypot(v.x-all[i-1].x,v.y-all[i-1].y)>.001),length=points.slice(1).reduce((sum,v,i)=>sum+Math.hypot(v.x-points[i].x,v.y-points[i].y),0);safe.push({points,length,score:length+Math.max(0,ps.length-2)*18});}
   if(!safe.length)return prev.edgePath(e,ns);safe.sort((a,b)=>a.score-b.score||a.points.length-b.points.length);const r=C.pathData(safe[0].points);if(e.style==='wire')r.d=C.roundedPath(r.points);return r;
  }
- function inlineMaterialIds(cell){return [...new Set([...String(cell?.html||'').matchAll(/<a\b[^>]*\bdata-open-material\s*=\s*["']([a-zA-Z0-9_.:-]{1,200})["']/gi)].map(m=>m[1]))];}
+ function inlineMaterialIds(cell){const html=[cell?.html,...(cell?.textFields||[]).map(field=>field.html)].join(' ');return [...new Set([...html.matchAll(/<a\b[^>]*\bdata-open-material\s*=\s*["']([a-zA-Z0-9_.:-]{1,200})["']/gi)].map(m=>m[1]))];}
  function cellMaterialIds(cell){return [...new Set([...prev.cellMaterialIds(cell),...inlineMaterialIds(cell)])];}
  function mergeTable(t,a,b){const range=C.normalizedRange(a,b),parts=[],escape=s=>String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');for(let r=range.r0;r<=range.r1;r++)for(let c=range.c0;c<=range.c1;c++){const cell=t.cells[r]?.[c];if(cell)parts.push(cell.html||escape(cell.text));}const out=prev.mergeTable(t,a,b);if(parts.some(p=>p.includes('<')))out.cells[range.r0][range.c0].html=parts.join('<br>');return out;}
  function endpoint(n,id,fallback){if(n._resizePorts){const p=n._resizePorts.find(p=>p.id===id)||n._resizePorts.find(p=>p.side===fallback);if(p)return {...p,x:n.x+p.x*n.w,y:n.y+p.y*n.h};}return prev.endpoint(n,id,fallback);}
@@ -1255,7 +1266,7 @@ C.hyphenateRussian=text=>String(text||'').replace(/[А-Яа-яЁё]{4,}/g,word=>
   if(project.pages.some(p=>p.nodes.some(n=>n.imageMaterial===id||n.icons?.some(ic=>ic.material===id))))throw new Error('Источник используется как изображение блока. Сначала замените изображение.');
   const out=C.clone(project);out.materials=out.materials.filter(m=>m.id!==id);
   for(const m of out.materials)if(m.previewMaterial===id)delete m.previewMaterial;
-  for(const pg of out.pages)for(const n of pg.nodes){n.materials=(n.materials||[]).filter(x=>x!==id);if(n.html)n.html=unlinkHTML(n.html,id);for(const row of n.table?.cells||[])for(const cell of row){if(!cell)continue;if(cell.material===id)delete cell.material;if(cell.materials)cell.materials=cell.materials.filter(x=>x!==id);if(cell.sourceOptions)delete cell.sourceOptions[id];if(cell.html)cell.html=unlinkHTML(cell.html,id);}}
+  for(const pg of out.pages)for(const n of pg.nodes){n.materials=(n.materials||[]).filter(x=>x!==id);if(n.html)n.html=unlinkHTML(n.html,id);for(const field of n.textFields||[])if(field.html)field.html=unlinkHTML(field.html,id);for(const row of n.table?.cells||[])for(const cell of row){if(!cell)continue;if(cell.material===id)delete cell.material;if(cell.materials)cell.materials=cell.materials.filter(x=>x!==id);if(cell.sourceOptions)delete cell.sourceOptions[id];if(cell.html)cell.html=unlinkHTML(cell.html,id);}}
   out.deletedMaterials=[...(out.deletedMaterials||[]).filter(x=>x.id!==id),{id,version:material.baseVersion??material.version??1}];return out;
  }
  Object.assign(C,{removeMaterial});
@@ -1270,6 +1281,8 @@ C.hyphenateRussian=text=>String(text||'').replace(/[А-Яа-яЁё]{4,}/g,word=>
   if(e.parentRole==='none'||e.flow===false)return null;
   if(e.parentRole==='source'||e.parentRole==='target')return {parent:e.parentRole==='source'?a.id:b.id,child:e.parentRole==='source'?b.id:a.id,annotation:false};
   if(e.role!=='flow'&&annotation(a)!==annotation(b))return {parent:annotation(a)?b.id:a.id,child:annotation(a)?a.id:b.id,annotation:true};
+  // Visio exports some draw.io connectors with the arrow at the stored start.
+  if(e.sourceId&&e.arrowStart===true&&e.arrow===false&&(pg.layoutOptions?.drawioLayout||a.drawioText||b.drawioText))return {parent:b.id,child:a.id,annotation:false};
   return {parent:a.id,child:b.id,annotation:false};
  }
  function relativeDescendantsGraph(pg,id){const g=C.graph(pg),out=new Set(),queue=[id];for(let i=0;i<queue.length;i++)for(const next of g.adj.get(queue[i])||[])if(next!==id&&!out.has(next)){out.add(next);queue.push(next);}return out;}
@@ -1493,13 +1506,13 @@ Core.duplicateSelection=(pg,selection)=>Core.insertSelection(pg,Core.captureSele
   };return search(0,peers,new Map());
  }
  function bundleRoutes(d){const out=previous(d),ns=new Map(d.nodes.map(n=>[n.id,n]));
-  const obstacles=d.nodes.filter(n=>!['summary','label'].includes(n.type));
+  const obstacles=d.nodes.filter(n=>!n.junction&&!['summary','label'].includes(n.type));
   // Moving a branch also changes the corridors of unselected connections.
   // Repair obstructed automatic paths without changing their stored controls.
-  for(const e of d.edges){if(e.bus||e.proxy||e.style==='straight'||e.manualRoute?.length||e.waypoints?.length)continue;const old=out.routes.get(e.id);if(old?.points.slice(1).some((v,i)=>obstacles.some(n=>n.id!==e.source&&n.id!==e.target&&segmentBox(old.points[i],v,n)))){const route=avoidRoute(e,ns,[]);if(route){if(e.style==='wire')route.d=C.roundedPath(route.points);out.routes.set(e.id,route);}}}
+  for(const e of d.edges){if(e.bus||e.proxy||e.style==='straight'||e.manualRouteMode==='junction'||e.manualRoute?.length||e.waypoints?.length)continue;const old=out.routes.get(e.id);if(old?.points.slice(1).some((v,i)=>obstacles.some(n=>n.id!==e.source&&n.id!==e.target&&segmentBox(old.points[i],v,n)))){const route=avoidRoute(e,ns,[]);if(route){if(e.style==='wire')route.d=C.roundedPath(route.points);out.routes.set(e.id,route);}}}
   const handled=new Set(),contexts=[...d.symmetryGroups||[]];
   for(const n of d.nodes){if(n.branchCrossings===true||contexts.some(g=>g.parent===n.id))continue;const es=d.edges.filter(e=>e.source===n.id&&!e.bus&&!e.proxy&&!e.manualRoute?.length&&!e.waypoints?.length&&ns.has(e.target)&&!['comment','summary'].includes(ns.get(e.target).type));if(es.length>1)contexts.push({parent:n.id,edges:es.map(e=>e.id)});}
-  for(const group of contexts){if(group.allowCrossings||group.bus)continue;const selected=d.edges.filter(e=>group.edges?.includes(e.id)),hub=selected.every(e=>e.source===selected[0]?.source)?selected[0]?.source:null,edges=d.edges.filter(e=>(group.edges?.includes(e.id)||hub&&e.source===hub)&&!e.bus&&!e.proxy&&e.style!=='straight'&&ns.has(e.source)&&ns.has(e.target)&&!['comment','summary'].includes(ns.get(e.target).type));if(edges.length<2||edges.every(e=>handled.has(e.id)))continue;edges.forEach(e=>handled.add(e.id));
+  for(const group of contexts){if(group.allowCrossings||group.bus)continue;const selected=d.edges.filter(e=>group.edges?.includes(e.id)),hub=selected.every(e=>e.source===selected[0]?.source)?selected[0]?.source:null,edges=d.edges.filter(e=>(group.edges?.includes(e.id)||hub&&e.source===hub)&&!e.bus&&!e.proxy&&!['imported','junction'].includes(e.manualRouteMode)&&e.style!=='straight'&&ns.has(e.source)&&ns.has(e.target)&&!['comment','summary'].includes(ns.get(e.target).type));if(edges.length<2||edges.every(e=>handled.has(e.id)))continue;edges.forEach(e=>handled.add(e.id));
    const targets=new Set(edges.map(e=>e.target)),peers=d.edges.filter(e=>!edges.includes(e)&&targets.has(e.source)&&!e.bus&&!e.proxy).map(e=>out.routes.get(e.id)).filter(Boolean),tips=edges.map(e=>({e,s:C.endpoint(ns.get(e.source),e.sourcePort,'right'),t:C.endpoint(ns.get(e.target),e.targetPort,'left')})),vertical=tips.every(v=>['left','right'].includes(v.s.side)&&['left','right'].includes(v.t.side)),horizontal=tips.every(v=>['top','bottom'].includes(v.s.side)&&['top','bottom'].includes(v.t.side)),axis=vertical?'y':'x',cross=vertical?'x':'y';tips.sort((a,b)=>a.s[axis]-b.s[axis]||a.t[axis]-b.t[axis]||a.e.id.localeCompare(b.e.id));
    const up=tips.filter(v=>v.t[axis]<v.s[axis]),down=tips.filter(v=>v.t[axis]>=v.s[axis]),members=tips.filter(v=>group.edges?.includes(v.e.id)),paired=!!group.heads&&members.length%2===0&&members.every(v=>v.s.side===members[0].s.side&&v.t.side===members[0].t.side);
    const manualLanes=new Map();if(paired)for(let i=0;i<members.length;i++){const v=members[i],route=C.edgePath(v.e,ns),ps=route?.points;if(!(v.e.manualRoute?.length||v.e.waypoints?.length)||ps?.length!==4||Math.abs(ps[1][axis]-v.s[axis])>eps||Math.abs(ps[2][axis]-v.t[axis])>eps||Math.abs(ps[1][cross]-ps[2][cross])>eps)continue;const pair=Math.min(i,members.length-1-i),fraction=(ps[1][cross]-v.s[cross])/(v.t[cross]-v.s[cross]);if(Number.isFinite(fraction)&&fraction>0&&fraction<1&&!manualLanes.has(pair))manualLanes.set(pair,fraction);}
@@ -1522,7 +1535,7 @@ Core.duplicateSelection=(pg,selection)=>Core.insertSelection(pg,Core.captureSele
 /* Interactive layout and property transfer. Schema 6 remains backwards compatible. */
 (function(C){
  const previousDisplay=C.display;
- const annotation=n=>n.type==='label'||n.type==='comment'||n.type==='note'&&!n.flowNode;
+ const annotation=n=>n.junction||n.type==='label'||n.type==='comment'||n.type==='note'&&!n.flowNode;
  function exclusiveBranches(pg,heads){
   const stops=new Set(heads),counts=new Map(),g=C.graph(pg);
   const branches=heads.map(head=>{const ids=new Set([head]),queue=[head];
@@ -1633,7 +1646,7 @@ Core.duplicateSelection=(pg,selection)=>Core.insertSelection(pg,Core.captureSele
   {id:'red',title:'Красный',fill:'#f8cecc',stroke:'#b85450',color:'#692724'},
   {id:'purple',title:'Фиолетовый',fill:'#e1d5e7',stroke:'#9673a6',color:'#4f315e'}
  ];
- const styleKeys={node:['fill','stroke','color','fontSize','bold','italic','align'],cell:['fill','stroke','color','fontSize','bold','italic','align'],edge:['stroke','width','dashed','arrow','arrowStart','style','labelColor','fontSize'],bus:['stroke','width','dashed','style'],drawing:['color','width']};
+ const styleKeys={node:['fill','stroke','borderWidth','borderStyle','color','fontSize','bold','italic','underline','align','verticalAlign'],cell:['fill','stroke','color','fontSize','bold','italic','align'],edge:['stroke','width','dashed','arrow','arrowStart','style','labelColor','fontSize'],bus:['stroke','width','dashed','style'],drawing:['color','width']};
  const defaults={fill:'#ffffff',stroke:'#9aa8bf',color:'#18283f',fontSize:13,bold:false,italic:false,align:'left',width:2,dashed:false,arrow:true,arrowStart:false,style:'orthogonal',labelColor:'#53647e',relativeLock:true,collapsible:false,branchSymmetry:false,branchGap:64,symmetry:false,autoAlign:false,alignGap:64,locked:false,editLocked:false,autoSize:false};
  function propertySnapshot(obj,kind,mode='style',includeLocks=false){
   let keys=mode==='fill'?['fill']:mode==='behavior'?(kind==='node'?['relativeLock','collapsible','autoSize',...(obj.type==='decision'?['branchSymmetry','branchGap']:[])]:kind==='bus'?['symmetry','autoAlign','alignGap']:kind==='edge'?['parentRole','flow','labelCentered']:[]):styleKeys[kind]||[];
@@ -1654,7 +1667,7 @@ Core.duplicateSelection=(pg,selection)=>Core.insertSelection(pg,Core.captureSele
 
 /* Adaptive views derive from authored coordinates. Only explicit edits persist. */
 (function(C){
- const prev={...C},annotation=n=>n?.type==='label'||n?.type==='comment'||n?.type==='note'&&!n.flowNode;
+ const prev={...C},annotation=n=>n?.junction||n?.type==='label'||n?.type==='comment'||n?.type==='note'&&!n.flowNode;
  const displayGraphs=new WeakMap(),movementSamples=new WeakMap();
  function descendantsInGraph(g,id){const out=new Set(),queue=[id];for(let i=0;i<queue.length;i++)for(const next of g.adj.get(queue[i])||[])if(next!==id&&!out.has(next)){out.add(next);queue.push(next);}return out;}
  const active=b=>b.symmetry===undefined?!!b.autoAlign:!!b.symmetry;
@@ -1893,7 +1906,7 @@ Core.duplicateSelection=(pg,selection)=>Core.insertSelection(pg,Core.captureSele
   if(kind==='bus')out.symmetrySets=(out.symmetrySets||[]).filter(s=>!s.edges.every(eid=>out.edges.find(e=>e.id===eid)?.bus===id));
   validateSymmetryChange(pg,out,kind==='condition'?'condition:'+id:id,kind==='condition'?item.branchCrossings:item.allowCrossings);return out;
  }
- function geometryConflicts(d,lines=false,bundle=C.bundleRoutes(d)){const ns=d.nodes.filter(n=>!['summary','label'].includes(n.type)),issues=(bundle.symmetryConflicts||[]).map(id=>'route-symmetry:'+id);
+ function geometryConflicts(d,lines=false,bundle=C.bundleRoutes(d)){const ns=d.nodes.filter(n=>!n.junction&&!['summary','label'].includes(n.type)),issues=(bundle.symmetryConflicts||[]).map(id=>'route-symmetry:'+id);
   const byId=new Map(d.nodes.map(n=>[n.id,n]));for(const g of d.symmetryGroups||[]){const es=d.edges.filter(e=>g.edges.includes(e.id)),role=g.role||'target',other=role==='source'?'target':'source',point=(e,r)=>C.endpoint(byId.get(e[r]),e[r+'Port'],r==='source'?'right':'left')[g.axis],terminals=g.heads.map(id=>point(es.find(e=>e[role]===id),role)),opposite=[...new Set(es.map(e=>e[other]))].map(id=>point(es.find(e=>e[other]===id),other)),centre=opposite.length===1?es.reduce((s,e)=>s+point(e,other),0)/es.length:(Math.min(...opposite)+Math.max(...opposite))/2,steps=terminals.slice(1).map((v,i)=>v-terminals[i]);if(Math.abs((Math.min(...terminals)+Math.max(...terminals))/2-centre)>.01||steps.some(v=>v<-.01)||steps.length&&Math.max(...steps)-Math.min(...steps)>.01)issues.push('symmetry:'+g.id);}
   for(let i=0;i<ns.length;i++)for(let j=i+1;j<ns.length;j++){const a=ns[i],b=ns[j];if(a.anchorId===b.id||b.anchorId===a.id)continue;if(a.x<b.x+b.w-.5&&a.x+a.w>b.x+.5&&a.y<b.y+b.h-.5&&a.y+a.h>b.y+.5)issues.push('blocks:'+ [a.id,b.id].sort().join('|'));}
   for(const e of d.edges){if(e.bus||e.proxy)continue;const points=bundle.routes.get(e.id)?.points||[];for(const n of ns)if(n.id!==e.source&&n.id!==e.target&&n.anchorId!==e.source&&n.anchorId!==e.target&&points.slice(1).some((v,i)=>C.segmentBox(points[i],v,n)))issues.push('line-block:'+e.id+'|'+n.id);}
@@ -1989,6 +2002,55 @@ Core.materialBadgePosition=function(node){
  const position=node.materialBadgePosition;
  return position&&['x','y'].every(key=>Number.isFinite(position[key])&&Math.abs(position[key])<=Core.materialBadgeOffsetLimit)?position:null;
 };
+Core.materialBadgeAnchor=function(node){
+ const anchor=node.materialBadgeAnchor;
+ return anchor&&['x','y'].every(key=>Number.isFinite(anchor[key])&&anchor[key]>=0&&anchor[key]<=1)?anchor:null;
+};
+Core.junctionNode=function(x,y,id=Core.uid('node')){
+ return {id,type:'text',junction:true,title:'',x:x-.01,y:y-.01,w:.02,h:.02,relativeLock:false,materials:[],icons:[]};
+};
+Core.junctionSide=function(point,other){
+ const dx=other.x-point.x,dy=other.y-point.y;
+ return Math.abs(dx)>=Math.abs(dy)?(dx>=0?'right':'left'):(dy>=0?'bottom':'top');
+};
+Core.nearestRoutePoint=function(points,point){
+ let best;
+ for(let i=1;i<points.length;i++){
+  const a=points[i-1],b=points[i],dx=b.x-a.x,dy=b.y-a.y,length=dx*dx+dy*dy;
+  if(!length)continue;
+  const t=Math.max(0,Math.min(1,((point.x-a.x)*dx+(point.y-a.y)*dy)/length));
+  const x=a.x+dx*t,y=a.y+dy*t,distance=Math.hypot(x-point.x,y-point.y);
+  if(!best||distance<best.distance)best={x,y,distance,index:i-1};
+ }
+ return best;
+};
+Core.canSplitConnection=function(pg,edge){
+ return !!edge&&!edge.bus&&!edge.editLocked&&!pg.symmetrySets?.some(set=>set.edges.includes(edge.id))&&!Core.edgeRelationship(pg,edge)?.annotation;
+};
+Core.splitConnectionAt=function(pg,edge,points,tap,junction){
+ const index=pg.edges.indexOf(edge);
+ if(index<0)return null;
+ const firstPoints=Core.pathData([...points.slice(0,tap.index+1),tap]).points;
+ const lastPoints=Core.pathData([tap,...points.slice(tap.index+1)]).points;
+ if(firstPoints.length<2||lastPoints.length<2)return null;
+ const backwards=Core.edgeRelationship(pg,edge)?.parent===edge.target;
+ const first={...edge,target:junction.id,targetPort:Core.junctionSide(tap,firstPoints.at(-2)),arrow:false};
+ const last={...edge,source:junction.id,sourcePort:Core.junctionSide(tap,lastPoints[1]),arrowStart:false};
+ const continuation=backwards?first:last;
+ continuation.id=Core.uid('edge');continuation.label='';
+ for(const key of ['decisionResult','labelDisplay','labelSegment','labelOffsetX','labelOffsetY'])delete continuation[key];
+ for(const [part,path] of [[first,firstPoints],[last,lastPoints]]){
+  if(backwards)part.parentRole='target';
+  delete part.waypoints;
+  if(part.style==='straight')continue;
+  part.manualRouteMode='junction';
+  part.manualRoute=path.slice(1,-1).map(p=>({dx:p.x-path[0].x,dy:p.y-path[0].y}));
+ }
+ pg.edges.splice(index,1,first,last);
+ return [first,last];
+};
+Core.previewSize=material=>material?.previewSize&&['w','h'].every(k=>Number.isFinite(material.previewSize[k])&&material.previewSize[k]>0&&material.previewSize[k]<=10000)?material.previewSize:null;
+Core.materialBadgeSize=node=>node.materialBadgeSize&&['w','h'].every(k=>Number.isFinite(node.materialBadgeSize[k])&&node.materialBadgeSize[k]>=20&&node.materialBadgeSize[k]<=1600)?node.materialBadgeSize:null;
 Core.validatePresentation=function(project){
  const number=(obj,key,min,max,legacyString=false)=>{
   if(obj[key]===undefined)return;
@@ -2000,8 +2062,23 @@ Core.validatePresentation=function(project){
  for(const m of project.materials||[])if(m.version!==undefined&&(!Number.isSafeInteger(m.version)||m.version<1))throw Error('Некорректная версия материала');
  for(const pg of project.pages||[]){
   for(const n of pg.nodes||[]){
+   const validRect=rect=>rect&&['x','y','w','h'].every(key=>Number.isFinite(rect[key])&&rect[key]>=(['w','h'].includes(key)?0.01:0))&&rect.x+rect.w<=1.00001&&rect.y+rect.h<=1.00001;
+   if(n.textField!==undefined&&!validRect(n.textField))throw Error('Некорректное положение основного текста');
+   if(n.textFields!==undefined){
+    if(!Array.isArray(n.textFields)||n.textFields.length>40)throw Error('Некорректные поля блока');
+    const ids=new Set();
+    for(const field of n.textFields){
+     if(!field||typeof field.id!=='string'||!field.id||field.id==='main'||ids.has(field.id)||typeof field.title!=='string'||(field.html!==undefined&&typeof field.html!=='string')||!validRect(field.rect))throw Error('Некорректное текстовое поле блока');
+     ids.add(field.id);number(field,'fontSize',...Core.presentationRanges.fontSize);
+    }
+   }
    number(n,'fontSize',...Core.presentationRanges.fontSize,true);
+   number(n,'borderWidth',0.5,16);
+   if(n.borderStyle!==undefined&&!['solid','dotted','dashed','none'].includes(n.borderStyle))throw Error('Некорректный вид границы блока');
    if(n.materialBadgePosition!==undefined&&!Core.materialBadgePosition(n))throw Error('Некорректное положение плашки источников');
+   if(n.materialBadgeAnchor!==undefined&&!Core.materialBadgeAnchor(n))throw Error('Некорректная точка крепления плашки источников');
+   if(n.materialBadgeSize!==undefined&&!Core.materialBadgeSize(n))throw Error('Некорректный размер плашки источников');
+   if(n.materialBadgeMode!==undefined&&!['full','icons','compact','hidden'].includes(n.materialBadgeMode))throw Error('Некорректный режим плашки источников');
    if(n.materialBadgeCompact!==undefined&&typeof n.materialBadgeCompact!=='boolean')throw Error('Некорректный вид плашки источников');
    if(n.decisionLabelStyle!==undefined&&!['text','emoji'].includes(n.decisionLabelStyle))throw Error('Некорректный вид подписи выходов условия');
    if(n.table){

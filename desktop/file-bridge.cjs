@@ -1,7 +1,7 @@
 'use strict';
 const fs=require('node:fs'),fsp=fs.promises,path=require('node:path'),crypto=require('node:crypto'),{pathToFileURL}=require('node:url');
-const EXTENSIONS=new Set('.pdf .doc .docx .odt .rtf .ppt .pptx .odp .xls .xlsx .ods .csv .txt .png .jpg .jpeg .gif .webp .svg .mp4 .webm .mov .mkv .mp3 .wav .ogg .html .htm .json .zip'.split(' '));
-const MIME={pdf:'application/pdf',png:'image/png',jpg:'image/jpeg',jpeg:'image/jpeg',gif:'image/gif',webp:'image/webp',svg:'image/svg+xml',webm:'video/webm',mp4:'video/mp4',mp3:'audio/mpeg',wav:'audio/wav',ogg:'audio/ogg',html:'text/html',htm:'text/html',json:'application/json',docx:'application/vnd.openxmlformats-officedocument.wordprocessingml.document',xlsx:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',pptx:'application/vnd.openxmlformats-officedocument.presentationml.presentation'};
+const EXTENSIONS=new Set('.pdf .doc .docx .odt .rtf .ppt .pptx .odp .xls .xlsx .ods .csv .txt .png .jpg .jpeg .gif .webp .ico .svg .mp4 .webm .mov .mkv .mp3 .wav .ogg .html .htm .json .drawio .xml .zip'.split(' '));
+const MIME={pdf:'application/pdf',png:'image/png',jpg:'image/jpeg',jpeg:'image/jpeg',gif:'image/gif',webp:'image/webp',ico:'image/x-icon',svg:'image/svg+xml',webm:'video/webm',mp4:'video/mp4',mp3:'audio/mpeg',wav:'audio/wav',ogg:'audio/ogg',html:'text/html',htm:'text/html',json:'application/json',docx:'application/vnd.openxmlformats-officedocument.wordprocessingml.document',xlsx:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',pptx:'application/vnd.openxmlformats-officedocument.presentationml.presentation'};
 const windows=process.platform==='win32';
 const canonical=p=>{p=path.resolve(p);try{return fs.realpathSync(p)}catch{return p}},key=p=>{const resolved=canonical(p);return windows?resolved.toLowerCase():resolved;},inside=(p,folder)=>{const rel=path.relative(key(folder),key(p));return !path.isAbsolute(rel)&&rel!=='..'&&!rel.startsWith('..'+path.sep)},digest=bytes=>crypto.createHash('sha256').update(bytes).digest('hex');
 function portablePath(from,to){
@@ -41,7 +41,7 @@ class FileBridge {
   const p=this.resolve(data);
   if(route==='stat')return this.metadata(p);
   if(route==='link')return {nativePath:p,openURL:this.openURL(p)};
-  if(route==='read-document'){if(!/\.(html?|json)$/i.test(p))throw Error('Нужен HTML или JSON Studio');const stat=await fsp.stat(p);if(stat.size>40*1024*1024)throw Error('Документ слишком большой');return {text:await fsp.readFile(p,'utf8')};}
+  if(route==='read-document'){if(!/\.(html?|json|drawio|xml)$/i.test(p))throw Error('Нужен документ Studio или схема draw.io');const stat=await fsp.stat(p);if(stat.size>40*1024*1024)throw Error('Документ слишком большой');return {text:await fsp.readFile(p,'utf8')};}
   if(route==='open'||route==='folder'){const info=await this.metadata(p);if(info.state!=='ok')throw Error(info.detail);await this.opener(p,route==='folder');return {opened:true,nativePath:p};}
   if(route==='save'){const run=async()=>{if(!this.grants.has(key(p))||!/\.html?$/i.test(p))throw Error('Сначала выберите HTML для сохранения');if(typeof data.text==='string'&&Buffer.byteLength(data.text,'utf8')>40*1024*1024)throw Error('Документ превышает 40 МБ');if(typeof data.text!=='string'||!data.text.includes('id="pipeline-document"'))throw Error('Нужен HTML документа Studio');if(fs.existsSync(p)&&digest(await fsp.readFile(p))!==data.digest)throw Error('HTML изменён другим процессом. Используйте «Сохранить как».');await writeAtomic(p,data.text);return this.metadata(p,true);};const job=this.saveQueue.then(run,run);this.saveQueue=job.catch(()=>{});return job;}
   throw Error('Неизвестная команда');
