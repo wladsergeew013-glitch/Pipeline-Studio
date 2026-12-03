@@ -5093,7 +5093,7 @@ function v3RenderShell(){
  $('#stage').addEventListener('pointerdown',onPointerDown);$('#stage').addEventListener('wheel',onWheel,{passive:false});$('#stage').addEventListener('dblclick',onDoubleClick);$('#stage').addEventListener('contextmenu',contextMenu);$('#stage').addEventListener('dragover',e=>e.preventDefault());$('#stage').addEventListener('drop',onDrop);
  if(!S.eventsBound){S.eventsBound=true;document.addEventListener('keydown',onKey);document.addEventListener('keyup',e=>{if(e.code==='Space')S.space=false;});
   $('#modal-root').addEventListener('click',e=>{const x=e.target.closest('[data-open-material]');if(x)openMaterial(x.dataset.openMaterial).catch(err=>toast(err.message));});
-  window.addEventListener('resize',()=>{if(!S.home&&$('#stage')){renderScene();}});window.addEventListener('beforeunload',e=>{if(!S.readOnly&&(S.dirty||S.fileDirty)){e.preventDefault();e.returnValue='';}});
+  window.addEventListener('resize',()=>{if(!S.home&&$('#stage')){renderScene();}});window.addEventListener('beforeunload',e=>{if(!S.home&&!S.readOnly&&(S.dirty||S.fileDirty)){e.preventDefault();e.returnValue='';}});
  }
 }
 function render(){if(S.home||!S.project||!$('#stage'))return;legacyRender();applyPanelState();}
@@ -6249,7 +6249,7 @@ function renderShell(){
  for(const event of ['pointerenter','pointerleave'])host.addEventListener(event,()=>host.classList.remove('topbar-hide-now'));syncChrome();
  if(!S.eventsBound){S.eventsBound=true;document.addEventListener('keydown',onKey);document.addEventListener('keyup',e=>{if(e.code==='Space')S.space=false;});
   $('#modal-root').addEventListener('click',e=>{const x=e.target.closest('[data-open-material]');if(x)openMaterial(x.dataset.openMaterial).catch(err=>toast(err.message));});
-  window.addEventListener('resize',()=>{if(!S.home&&$('#stage'))renderScene();});window.addEventListener('beforeunload',e=>{if(!S.readOnly&&(S.dirty||S.fileDirty)){e.preventDefault();e.returnValue='';}});
+  window.addEventListener('resize',()=>{if(!S.home&&$('#stage'))renderScene();});window.addEventListener('beforeunload',e=>{if(!S.home&&!S.readOnly&&(S.dirty||S.fileDirty)){e.preventDefault();e.returnValue='';}});
   document.addEventListener('pointerdown',e=>{if(S.popover&&!e.target.closest('#mode-popover,[data-action="align-menu"],[data-action="layout-modes"],[data-action="visibility-menu"]'))closePopover();},true);
  }
 }
