@@ -60,7 +60,14 @@ const table=(rows=1,cols=1)=>n('table',80,120,{type:'table',title:'Список 
   const classDocument=await p.evaluate(async()=>Studio.parseDocumentText(await Studio.buildDocumentHTML(await Studio.portableProject())));
   await p.evaluate(async doc=>{Studio.state.dirty=false;await Studio.activateDocument(doc,{name:'Classes.html',readOnly:true});Studio.render()},classDocument);
   await picker.click();await classList.getByRole('checkbox',{name:'Трубы'}).uncheck();await p.keyboard.press('Escape');check('Saved documents keep their classes and the reader can filter',await visibleRows.count()===2);
-  const drag=async(locator,dx,dy)=>{await locator.waitFor({state:'visible'});const rect=await locator.boundingBox(),x=rect.x+rect.width/2,y=rect.y+rect.height/2;await p.mouse.move(x,y);await p.mouse.down();await p.mouse.move(x+dx,y+dy,{steps:6});await p.mouse.up()};
+  const drag=async(locator,dx,dy)=>{
+   await locator.scrollIntoViewIfNeeded();
+   const {x,y}=await locator.evaluate(el=>{
+    const box=el.getBoundingClientRect();
+    return {x:box.x+box.width/2,y:box.y+box.height/2};
+   });
+   await p.mouse.move(x,y);await p.mouse.down();await p.mouse.move(x+dx,y+dy,{steps:6});await p.mouse.up();
+  };
   await reset(classDocument);await select('table');
   const tableState=()=>p.evaluate(()=>{const s=Studio.state,n=s.project.pages[0].nodes[0],shown=s.display.nodes[0];return {x:n.x,y:n.y,widths:n.table.widths,heights:Studio.Core.tableMetrics(shown).heights,auto:n.table.autoSize,w:shown.w,h:shown.h,classes:n.table.rowClasses}});
   const beforeDrag=await tableState();await drag(p.locator('#nodes [data-node=table] .table-title'),55,35);

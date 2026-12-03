@@ -512,12 +512,14 @@ function editText(n,session=null,active='main'){
   if(floating)positionDialog($('.modal'),floating.left,floating.top);
  };
  const sample=$('#block-text-preview');
+ let sampleWidth=0,sampleHeight=0;
  function renderSample(shown){
   shown={...shown,x:0,y:0};
   if(shown.autoSize&&!shown.table)Object.assign(shown,measureNode(shown));
   shownSize=shown;
   for(const input of $$('[data-preview-size]',dialog))if(input!==document.activeElement)input.value=Math.round(shown[input.dataset.previewSize]);
-  const z=Math.min(1,(sample.clientWidth-36)/shown.w,(sample.clientHeight-36)/shown.h);
+  sampleWidth=sample.clientWidth;sampleHeight=sample.clientHeight;
+  const z=Math.min(1,(sampleWidth-36)/shown.w,(sampleHeight-36)/shown.h);
   if(!(z>0))return;
   const template=document.createElement('template');template.innerHTML=nodeHTML(shown,true);
   const block=template.content.firstElementChild;block.removeAttribute('data-node');block.style.transform=`scale(${z})`;
@@ -650,7 +652,10 @@ function editText(n,session=null,active='main'){
   const id=img?'image:'+img.dataset.iconIndex:text?.dataset.blockField;
   if(id&&id!==active){sync();reopen(id);}
  };
- const observed=new ResizeObserver(()=>preview());observed.observe(sample);context.onDispose=()=>observed.disconnect();
+ const observed=new ResizeObserver(()=>{
+  if(sample.clientWidth!==sampleWidth||sample.clientHeight!==sampleHeight)preview();
+ });
+ observed.observe(sample);context.onDispose=()=>observed.disconnect();
  if(icon){
   const align=$('#field-image-align'),vertical=$('#field-image-vertical');
   align.value=icon.imageAlign||'center';vertical.value=icon.imageVerticalAlign||'center';
