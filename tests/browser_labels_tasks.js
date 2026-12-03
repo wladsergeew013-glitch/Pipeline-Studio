@@ -18,8 +18,12 @@ const project = {
   viewState: { compact: false, collapsed: { p: [], other: [] } },
   pages: [{
     id: 'p', title: 'Основной', groups: [], buses: [], drawings: [], layoutOptions: { autoSpace: false },
-    nodes: [makeNode('Вызов', 120, 110), makeNode('Сделать', 120, 310), makeNode('Проверить', 395, 310)],
-    edges: [{ id: 'validate', source: 'Сделать', target: 'Проверить', sourcePort: 'right', targetPort: 'left', arrow: true }]
+    nodes: [makeNode('Вызов', 120, 110), makeNode('Сделать', 120, 310), makeNode('Проверить', 395, 310),
+      makeNode('junction', 334, 346, { type: 'text', title: '', junction: true, w: .02, h: .02 })],
+    edges: [
+      { id: 'feed', source: 'Сделать', target: 'junction', sourcePort: 'right', targetPort: 'left', arrow: false },
+      { id: 'validate', source: 'junction', target: 'Проверить', sourcePort: 'right', targetPort: 'left', arrow: true }
+    ]
   }]
 };
 
@@ -66,6 +70,7 @@ const project = {
 
     await frame().locator('[data-label-command=fold]').click();
     assert.equal(await p.locator('#nodes [data-node="Сделать"]').count(), 0);
+    assert.equal(await p.locator('#nodes [data-node=junction]').count(), 0);
     assert.equal(await p.locator('#nodes [data-node="Вызов"]').count(), 1);
     await frame().locator('[data-label-command=fold]').click();
     assert.equal(await p.locator('#nodes [data-node="Сделать"]').count(), 1);
@@ -84,6 +89,8 @@ const project = {
     await p.locator('#label-scope-exit').waitFor();
     assert.equal(await p.locator('#nodes [data-node="Вызов"]').count(), 0);
     assert.equal(await p.locator('#nodes [data-node="Сделать"]').count(), 1);
+    assert.equal(await p.locator('#nodes [data-node=junction]').count(), 1);
+    assert.deepEqual(await p.evaluate(() => Studio.state.display.edges.map(edge => edge.id).sort()), ['feed', 'validate']);
     await p.keyboard.press('Escape');
     assert.equal(await p.locator('#nodes [data-node="Вызов"]').count(), 1);
 

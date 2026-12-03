@@ -45,9 +45,10 @@
 python tests/run_checks.py --browser
 ```
 
-Для проверки материалов дополнительно нужны `python-docx`, `python-pptx`, `reportlab`, `Pillow`:
+Для проверки материалов установите Python-зависимости из корня проекта.
 
 ```sh
+python -m pip install -r requirements.txt
 python tests/run_checks.py --browser --materials
 ```
 

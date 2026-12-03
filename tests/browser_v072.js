@@ -1,11 +1,11 @@
-const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict'),os=require('node:os');
-let pw;try{pw=require('playwright')}catch{pw=require(path.join(os.homedir(),'.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright'))}
+const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
+const {playwright:pw,launchOptions}=require('./browser_runtime');
 const B=path.resolve(__dirname,'..'),checks=[],errors=[];const check=(name,ok=true)=>{assert.ok(ok,name);checks.push(name);console.log('PASS',name)};
 const n=(id,x,y,kw={})=>({id,type:'block',title:id,x,y,w:160,h:100,fontSize:15,materials:[],icons:[],...kw});
 const edge=(id,source,target,kw={})=>({id,source,target,sourcePort:'right',targetPort:'left',arrow:true,...kw});
 const doc=(nodes,edges=[])=>({format:'pipeline-studio',schemaVersion:6,id:'test72',title:'Pipeline Studio · demo',revision:0,materials:[{id:'ref',kind:'link',title:'Очень длинный текст который раньше повторял текст ячейки',url:'https://example.invalid/manual.pdf'}],viewState:{compact:false,collapsed:{p:[]}},pages:[{id:'p',title:'Основная',nodes,edges,groups:[],drawings:[],buses:[],layoutOptions:{autoSpace:false,busSymmetry:false}}]});
 const table=(rows=1,cols=1)=>n('table',80,120,{type:'table',title:'Список видов чертежей',w:260*cols,table:{autoSize:true,widths:Array(cols).fill(260),heights:Array(rows).fill(0),cells:Array.from({length:rows},(_,r)=>Array.from({length:cols},(_,c)=>({text:r||c?'Текст ячейки '+(r+1)+':'+(c+1):'Принципиальные схемы',rowspan:1,colspan:1})))}});
-(async()=>{const executablePath=process.env.STUDIO_CHROMIUM||path.join(os.homedir(),'AppData/Local/ms-playwright/chromium-1223/chrome-win64/chrome.exe'),browser=await pw.chromium.launch({headless:true,...(fs.existsSync(executablePath)?{executablePath}:{})});const p=await browser.newPage({viewport:{width:1600,height:1000}});p.on('pageerror',e=>errors.push(String(e)));p.setDefaultTimeout(7000);
+(async()=>{const browser=await pw.chromium.launch(launchOptions);const p=await browser.newPage({viewport:{width:1600,height:1000}});p.on('pageerror',e=>errors.push(String(e)));p.setDefaultTimeout(7000);
  const reset=async d=>p.evaluate(async d=>{Studio.state.dirty=false;await Studio.activateDocument(d,{name:'Demo.html'});Studio.state.view={x:40,y:40,z:1};Studio.render()},d);
  const select=async id=>p.evaluate(id=>{const s=Studio.state;s.selected=new Set([id]);s.selectedEdge=s.selectedBus=null;s.selectedEdges.clear();Studio.render()},id);
  const openTable=async()=>{await select('table');await p.locator('[data-action=table-edit]').click()};
@@ -345,6 +345,21 @@ const table=(rows=1,cols=1)=>n('table',80,120,{type:'table',title:'Список 
   await reset(doc([n('origin',115,160),n('receiver',570,160),n('extra-target',570,330)],[edge('original-feed','origin','receiver')]));
   await p.mouse.click(joinAt.x,joinAt.y,{button:'right'});
   await p.locator('[data-context=connection-junction]').click();
+  const beforeMove=(await junctionModel()).junction;
+  await drag(p.locator('#nodes [data-junction]'),0,56);
+  const afterMove=(await junctionModel()).junction;
+  check('Moving a point keeps both segments orthogonal',afterMove.y>beforeMove.y+40&&await p.evaluate(()=>{
+   const display=Studio.state.display;
+   return [...Core.bundleRoutes(display).routes.values()].every(({points})=>points.slice(1).every((p,i)=>
+    Math.abs(p.x-points[i].x)<.001||Math.abs(p.y-points[i].y)<.001));
+  }));
+  await p.keyboard.press('Control+z');
+  await p.locator('#nodes [data-junction]').click({button:'right'});
+  await p.locator('[data-junction-remove]').click();
+  check('A point on one route can be removed without deleting the connection',!(await junctionModel()).junction&&
+   (await junctionModel()).edges.some(e=>e.id==='original-feed'&&e.target==='receiver'&&e.arrow));
+  await p.keyboard.press('Control+z');
+  await p.locator('#nodes [data-junction]').click();
   await p.locator('#nodes [data-junction] [data-port]').click();
   await p.locator('#nodes [data-owner=extra-target][data-port=left]').click();
   const outbound=await junctionModel();

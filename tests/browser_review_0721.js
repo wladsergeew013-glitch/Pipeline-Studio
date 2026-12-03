@@ -1,9 +1,9 @@
 'use strict';
-const fs=require('node:fs'),os=require('node:os'),path=require('node:path'),net=require('node:net'),{spawn}=require('node:child_process'),assert=require('node:assert/strict'),{playwright,launchOptions}=require('./browser_runtime');
+const fs=require('node:fs'),os=require('node:os'),path=require('node:path'),net=require('node:net'),{spawn}=require('node:child_process'),assert=require('node:assert/strict'),{playwright,launchOptions,python}=require('./browser_runtime');
 const B=path.resolve(__dirname,'..');let count=0;const check=(name,value)=>{assert(value,name);count++;console.log('PASS',name)};
 (async()=>{
  const data=fs.mkdtempSync(path.join(os.tmpdir(),'pipeline-server-browser-')),reserve=net.createServer();await new Promise(r=>reserve.listen(0,'127.0.0.1',r));const port=reserve.address().port;await new Promise(r=>reserve.close(r));
- const server=spawn(process.env.PYTHON||'python',['-X','utf8',path.join(B,'app/server.py'),'--port',String(port)],{env:{...process.env,STUDIO_DATA:data,STUDIO_PASSWORD:'',STUDIO_READER_PASSWORD:'',PYTHONUNBUFFERED:'1'},windowsHide:true,stdio:['ignore','pipe','pipe']});
+ const server=spawn(python,['-X','utf8',path.join(B,'app/server.py'),'--port',String(port)],{env:{...process.env,STUDIO_DATA:data,STUDIO_PASSWORD:'',STUDIO_READER_PASSWORD:'',PYTHONUNBUFFERED:'1'},windowsHide:true,stdio:['ignore','pipe','pipe']});
  let stderr='';server.stderr.on('data',b=>stderr+=b);server.stdout.resume();const base='http://127.0.0.1:'+port;let browser,p;
  try{
   let ready=false;for(let i=0;i<100;i++){try{ready=(await fetch(base+'/api/session')).ok}catch{}if(ready)break;await new Promise(r=>setTimeout(r,100))}assert(ready,'server failed: '+stderr);

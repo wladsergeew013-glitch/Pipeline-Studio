@@ -6,7 +6,7 @@ const os = require('node:os');
 const assert = require('node:assert/strict');
 const { spawn, execFileSync } = require('node:child_process');
 const { fileURLToPath } = require('node:url');
-const { playwright } = require('./browser_runtime');
+const { playwright, python } = require('./browser_runtime');
 const root = path.resolve(__dirname, '..');
 const version = fs.readFileSync(path.join(root, 'VERSION'), 'utf8').trim();
 const original = process.env.STUDIO_PORTABLE_ZIP || path.join(root, 'desktop/dist/windows', `Pipeline-Studio-${version}-windows-x64.zip`);
@@ -18,7 +18,7 @@ const fixture = fs.mkdtempSync(path.join(root, 'qa/portable-transfer-'));
 const runtimeFixture = fs.mkdtempSync(path.join(os.tmpdir(), 'pipeline-portable-runtime-'));
 const delivery = path.join(fixture, 'Другой компьютер', 'dist');
 fs.mkdirSync(delivery, { recursive: true });
-execFileSync(process.env.STUDIO_PYTHON || 'python', ['-m', 'zipfile', '-e', original, delivery], {
+execFileSync(python, ['-m', 'zipfile', '-e', original, delivery], {
   timeout: 180000, windowsHide: true
 });
 const exe = path.join(delivery, 'Pipeline Studio.exe');

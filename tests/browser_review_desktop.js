@@ -10,7 +10,8 @@ function samplePDF(){
 }
 (async()=>{
  fs.mkdirSync(path.join(B,'qa'),{recursive:true});
- const base=fs.mkdtempSync(path.join(B,'qa/review-desktop-')),author=path.join(base,'author'),recipient=path.join(base,'recipient');fs.mkdirSync(path.join(author,'materials'),{recursive:true});fs.mkdirSync(path.join(author,'Reports'));fs.mkdirSync(path.join(recipient,'materials'),{recursive:true});
+ const base=fs.mkdtempSync(path.join(B,'qa/review-desktop-')),companion=fs.mkdtempSync(path.join(B,'qa/review-sibling-'));
+ const author=path.join(base,'author'),recipient=path.join(base,'recipient');fs.mkdirSync(path.join(author,'materials'),{recursive:true});fs.mkdirSync(path.join(author,'Reports'));fs.mkdirSync(path.join(recipient,'materials'),{recursive:true});
  const source=path.join(author,'materials/diagram.png'),target=path.join(author,'Process.html'),saveAs=path.join(author,'Reports/Process.html');fs.writeFileSync(source,Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aF1sAAAAASUVORK5CYII=','base64'));
  const startup=path.join(base,'Стартовый документ.json');fs.writeFileSync(startup,JSON.stringify({...fixture(),title:'STARTUP DOCUMENT'}));
  const env={...process.env};delete env.ELECTRON_RUN_AS_NODE;
@@ -94,10 +95,30 @@ function samplePDF(){
   check('N12 packaged Ctrl+S from quick-label input writes the visible label to disk',read(keyboardTarget).pages[0].edges[0].label==='EXE QUICK SAVED');
   await p.evaluate(()=>{Studio.state.selectedEdge=null;Studio.state.selectedEdges.clear();Studio.state.selected=new Set(['a']);Studio.render()});await p.locator('#node-title').fill('EXE INSPECTOR SAVED');await p.locator('#node-title').press('Control+s');await p.waitForFunction(()=>!Studio.state.fileDirty);
   check('N05 packaged Ctrl+S without blur writes the inspector title to disk',read(keyboardTarget).pages[0].nodes[0].title==='EXE INSPECTOR SAVED');
+  const projectRoot=path.join(companion,'Новый проект'),sheets=path.join(projectRoot,'Схемы'),resources=path.join(projectRoot,'Ресурсы');
+  fs.mkdirSync(sheets,{recursive:true});fs.mkdirSync(resources);
+  const companionDoc=path.join(sheets,'Процесс.html'),companionImage=path.join(resources,'Изображение.png');
+  fs.copyFileSync(source,companionImage);
+  const siblingProject={...fixture(),id:'sibling-source',materials:[{id:'sibling-image',title:'Изображение',kind:'image',path:'../Ресурсы/Изображение.png'}]};
+  fs.writeFileSync(companionDoc,'<script id="pipeline-document" type="application/json">'+JSON.stringify(siblingProject)+'</script>');
+  await app.evaluate(({dialog},{document,folder})=>{
+   dialog.showOpenDialog=async(_,options)=>({canceled:false,filePaths:[options.properties.includes('openDirectory')?folder:document]});
+  },{document:companionDoc,folder:projectRoot});
+  await p.evaluate(()=>Studio.closeProject());await p.locator('#home-open').click();await p.waitForSelector('#stage');
+  await p.evaluate(()=>Studio.registry());await p.locator('#registry-search').fill('Изображение');await p.locator('[data-mopen=sibling-image]').click();
+  await p.locator('#viewer-bind-folder').click();
+  await p.waitForFunction(()=>document.querySelector('.viewer-img')?.naturalWidth===1);
+  check('Connecting the project folder opens a relative image in a sibling folder',await p.locator('.viewer-img').getAttribute('src')===pathToFileURL(companionImage).href);
+  await p.locator('.modal [data-close]').click();
+  check('Closing the retried preview returns to the filtered materials',await p.locator('#registry-search').inputValue()==='Изображение');
+  await p.locator('.modal [data-close]').click();
   check('Packaged review scenarios produce no JavaScript errors',errors.length===0);
  }finally{
   await app.evaluate(()=>{if(global.reviewRelease)global.reviewRelease();if(global.reviewReleaseStat)global.reviewReleaseStat();if(global.reviewOriginalStat)process.getBuiltinModule('fs').promises.stat=global.reviewOriginalStat;if(global.reviewWriteFile)process.getBuiltinModule('fs').promises.writeFile=global.reviewWriteFile}).catch(()=>{});
-  if(!p.isClosed())await p.evaluate(()=>{Studio.state.dirty=false;Studio.state.fileDirty=false});await app.close();fs.writeFileSync(path.join(B,'qa/browser-review-desktop.json'),JSON.stringify({checks,errors},null,2));assert(base.startsWith(path.join(B,'qa')+path.sep+'review-desktop-'));fs.rmSync(base,{recursive:true,force:true});
+  if(!p.isClosed())await p.evaluate(()=>{Studio.state.dirty=false;Studio.state.fileDirty=false});await app.close();fs.writeFileSync(path.join(B,'qa/browser-review-desktop.json'),JSON.stringify({checks,errors},null,2));
+  for(const [folder,prefix] of [[base,'review-desktop-'],[companion,'review-sibling-']]){
+   assert(folder.startsWith(path.join(B,'qa')+path.sep+prefix));fs.rmSync(folder,{recursive:true,force:true});
+  }
  }
  console.log('TOTAL',checks.length);
 })().catch(e=>{console.error(e);process.exitCode=1});

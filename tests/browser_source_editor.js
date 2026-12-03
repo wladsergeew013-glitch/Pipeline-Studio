@@ -1,6 +1,6 @@
 'use strict';
 const fs=require('fs'),path=require('path'),assert=require('assert/strict');
-const {playwright:pw,launchOptions}=require('./browser_runtime');
+const {playwright:pw,launchOptions,screenshotDir}=require('./browser_runtime');
 const B=path.resolve(__dirname,'..'),checks=[],errors=[];
 const files=[['01 Тестовый документ PDF.pdf','pdf','PDF'],['02 Тестовый документ Word.docx','document','Word'],['03 Тестовая таблица Excel.xlsx','document','Excel'],['04 Тестовая презентация.pptx','document','Презентация'],['05 Тестовое видео.webm','video','Видео'],['06 Тестовая картинка.png','image','Изображение']];
 const check=(name,ok)=>{assert(ok,name);checks.push(name);console.log('PASS',name)};
@@ -9,9 +9,10 @@ const doc={format:'pipeline-studio',schemaVersion:6,id:'source-editor-tests',tit
  const browser=await pw.chromium.launch(launchOptions),p=await browser.newPage({viewport:{width:1440,height:940}});p.setDefaultTimeout(7000);p.on('pageerror',e=>errors.push(e.message));
  const open=async()=>{await p.evaluate(()=>Studio.registry('block'));await p.locator('#material-new-link').click()};
  const pick=async (name,folder=path.join(B,'documents'))=>{const chooser=p.waitForEvent('filechooser');await p.locator('#mat-file-pick').click();await(await chooser).setFiles(path.join(folder,name));};
- const screenshot=async name=>p.locator('.modal').screenshot({path:path.join(B,'docs/images/source-editor',name+'.png')});
+ const screenshot=async name=>p.locator('.modal').screenshot({path:path.join(screenshotDir('source-editor'),name+'.png')});
  try{
-  fs.mkdirSync(path.join(B,'docs/images/source-editor'),{recursive:true});fs.mkdirSync(path.join(B,'qa'),{recursive:true});
+  fs.mkdirSync(path.join(B,'qa'),{recursive:true});
+  fs.mkdirSync(screenshotDir('source-editor'),{recursive:true});
   await p.goto('file:///'+B.replaceAll('\\','/')+'/Pipeline-Studio.html');await p.waitForSelector('#home-new');await p.evaluate(async d=>{await Studio.activateDocument(d,{name:'Sources.html'});window.showOpenFilePicker=undefined;},doc);
   await open();check('New source starts with file or link, without manual type, path or video settings',await p.locator('[data-source-choice]').count()===2&&await p.locator('#mat-title').isHidden()&&await p.locator('#mat-save').isDisabled()&&await p.locator('#mat-kind,#mat-time,#mat-preview,#mat-embed').count()===0);await screenshot('choose');
   await pick(files[5][0]);check('Selecting a file fills its name, type and path before saving',await p.locator('#mat-title').inputValue()===files[5][0]&&await p.locator('#mat-file-kind').innerText()===files[5][2]&&await p.locator('#mat-file-path').innerText()===files[5][0]&&await p.locator('#mat-save').isEnabled());

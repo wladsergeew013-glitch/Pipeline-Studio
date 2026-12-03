@@ -116,7 +116,8 @@ const diagram='<mxfile><diagram id="first" name="Основной">'+first+'</di
    '<mxCell id="crossing" parent="1" edge="1" source="d" target="e" style="edgeStyle=none;endArrow=classic;exitX=0.5;exitY=0;entryX=0.5;entryY=1"><mxGeometry relative="1" as="geometry"/></mxCell>'+
    vertex('point','1','shape=waypoint','',210,295,8,8)+
    vertex('from-point','1','rectangle','Продолжение',300,280,100,40)+
-   '<mxCell id="waypoint-output" parent="1" edge="1" source="point" target="from-point" style="edgeStyle=none;endArrow=classic"><mxGeometry relative="1" as="geometry"/></mxCell>'
+   '<mxCell id="waypoint-output" parent="1" edge="1" source="point" target="from-point" style="edgeStyle=none;endArrow=classic"><mxGeometry relative="1" as="geometry"/></mxCell>'+
+   '<mxCell id="open-end" parent="1" edge="1" source="from-point" style="edgeStyle=none;endArrow=none"><mxGeometry relative="1" as="geometry"><mxPoint x="150" y="385" as="targetPoint"/></mxGeometry></mxCell>'
   );
   const importedJoins=await p.evaluate(raw=>Studio.Core.importDrawio(raw,'Узлы'),joins);
   const sheet=importedJoins.pages[0],dot=sheet.nodes.find(n=>n.junction&&!n.sourceId),explicit=sheet.nodes.find(n=>n.sourceId==='point');
@@ -132,6 +133,18 @@ const diagram='<mxfile><diagram id="first" name="Основной">'+first+'</di
   },sheet);
   assert.deepEqual(fold,[false,true]);
   console.log('PASS draw.io waypoints and unambiguous endpoints on lines become real junctions, while crossings stay independent');
+
+  await p.evaluate(async doc=>{await Studio.activateDocument(doc);await Studio.action('review-links');},importedJoins);
+  await p.locator('#review-link-kind').selectOption('open-end');
+  assert.equal(await p.locator('[data-review-link]').count(),1);
+  await p.locator('[data-review-link]').click();
+  const openEnd=p.locator('#nodes .import-open-end.selected');
+  assert.equal(await openEnd.count(),1);
+  await openEnd.locator('.port').click();
+  await p.locator(`#nodes [data-owner="${sheet.nodes.find(n=>n.sourceId==='d').id}"][data-port="left"]`).click();
+  assert.equal(await p.locator('#nodes .import-open-end').count(),0);
+  assert.equal(await p.evaluate(()=>Studio.Core.openImportedConnections(Studio.state.project.pages[0]).length),0);
+  console.log('PASS Diagram review finds and focuses a loose imported end, which becomes a junction when connected');
 
   assert.deepEqual(errors,[]);
  }finally{

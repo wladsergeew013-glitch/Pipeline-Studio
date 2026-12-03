@@ -10,7 +10,7 @@ The Windows package includes the x64 Microsoft Visual C++ redistributable DLLs f
 
 The included PNG emoji illustrations were rasterized from the system-installed **Noto Color Emoji** font (Google / Noto contributors). Additional emoji entered by a user can be rasterized locally by that user's browser. Glyph appearance depends on the glyphs available on that system.
 
-`build_assets.py` is an optional asset-generation helper. It uses Pillow and the Python `regex` package, as well as an already installed font. Those development dependencies are not needed to run the shipped application. No Twemoji assets are included.
+`build_assets.py` regenerates optional assets using dependencies listed in [requirements.txt](requirements.txt) and an installed font. No Twemoji assets are included.
 
 Tests use optional development tools: Playwright, Chromium, FFmpeg (fixture generation) and PyMuPDF (PDF visual inspection). The server can optionally invoke a locally installed LibreOffice for static previews of office documents. These programs are not bundled in the ZIP.
 

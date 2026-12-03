@@ -43,7 +43,21 @@ if(!app.requestSingleInstanceLock()){app.quit()}else{
   const bundledConverters=app.isPackaged?platform.bundledOfficeConverters(process.resourcesPath):[];
   const officePreview=createOfficePreview([...bundledConverters,...(platform.officeConverters||platform.officePrograms.libreoffice)]);
   app.once('will-quit',()=>officePreview.close());
-  bridge=new FileBridge({root,state:path.join(profile,'file-access.json'),picker:async(route,data)=>{const filters=route==='pick'?[{name:'Материалы',extensions:[...EXTENSIONS].map(e=>e.slice(1))}]:[{name:route==='pick-save'?'Документ Pipeline Studio':data.format==='drawio'?'Схема draw.io':'Схемы Studio и draw.io',extensions:route==='pick-save'?['html','htm']:data.format==='drawio'?['drawio','xml']:['html','htm','json','drawio','xml']}];if(route==='pick-save'){const name=data.name||'Новый процесс.html',r=await dialog.showSaveDialog(win,{title:'Сохранить документ Pipeline Studio',defaultPath:data.documentPath?path.join(path.dirname(data.documentPath),name):name,filters});return r.canceled?null:r.filePath;}const r=await dialog.showOpenDialog(win,{title:route==='pick-document'?'Открыть документ Pipeline Studio':'Выбрать оригинал',defaultPath:data.documentPath?path.dirname(data.documentPath):app.getPath('documents'),properties:['openFile'],filters});return r.canceled?null:r.filePaths[0];},opener:async(file,folder)=>{
+  bridge=new FileBridge({root,state:path.join(profile,'file-access.json'),picker:async(route,data)=>{
+   const directory=data.documentPath?path.dirname(data.documentPath):app.getPath('documents');
+   if(route==='pick-folder'){
+    const result=await dialog.showOpenDialog(win,{title:'Подключить папку материалов',defaultPath:directory,properties:['openDirectory']});
+    return result.canceled?null:result.filePaths[0];
+   }
+   const filters=route==='pick'?[{name:'Материалы',extensions:[...EXTENSIONS].map(e=>e.slice(1))}]:[{name:route==='pick-save'?'Документ Pipeline Studio':data.format==='drawio'?'Схема draw.io':'Схемы Studio и draw.io',extensions:route==='pick-save'?['html','htm']:data.format==='drawio'?['drawio','xml']:['html','htm','json','drawio','xml']}];
+   if(route==='pick-save'){
+    const name=data.name||'Новый процесс.html';
+    const result=await dialog.showSaveDialog(win,{title:'Сохранить документ Pipeline Studio',defaultPath:data.documentPath?path.join(directory,name):name,filters});
+    return result.canceled?null:result.filePath;
+   }
+   const result=await dialog.showOpenDialog(win,{title:route==='pick-document'?'Открыть документ Pipeline Studio':'Выбрать оригинал',defaultPath:directory,properties:['openFile'],filters});
+   return result.canceled?null:result.filePaths[0];
+  },opener:async(file,folder)=>{
    if(folder){shell.showItemInFolder(file);return;}
    await officeViewer.open(file);
   }});
@@ -76,7 +90,7 @@ if(!app.requestSingleInstanceLock()){app.quit()}else{
     await shell.openExternal(u.href);
     return {opened:true};
    }
-   if(!['pick','pick-document','pick-save','stat','link','read-document','open','folder','save'].includes(route))throw Error('Неизвестная команда');
+   if(!['pick','pick-document','pick-folder','pick-save','stat','link','read-document','open','folder','save'].includes(route))throw Error('Неизвестная команда');
    return bridge.command(route,data);
   });
   win.webContents.on('will-navigate',(event,url)=>{if(!isEditorURL(url)){event.preventDefault();external(url).catch(e=>dialog.showErrorBox('Не удалось открыть источник',e.message));}});

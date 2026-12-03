@@ -23,12 +23,22 @@ async function writeAtomic(file,text){
 }
 class FileBridge {
  constructor({root,state,picker,opener}){this.root=canonical(root);this.state=state;this.picker=picker;this.opener=opener;this.grants=new Set();this.folders=new Set([this.root]);this.signingKey=crypto.randomBytes(32).toString('hex');this.saveQueue=Promise.resolve();if(fs.existsSync(state)){const saved=JSON.parse(fs.readFileSync(state,'utf8'));this.grants=new Set(saved.files||[]);for(const p of saved.folders||[])this.folders.add(p);if(saved.signingKey)this.signingKey=saved.signingKey;}}
- remember(p,document=false){p=canonical(p);this.supported(p);this.grants.add(key(p));if(document)this.folders.add(canonical(path.dirname(p)));fs.mkdirSync(path.dirname(this.state),{recursive:true});const temp=this.state+'.tmp';fs.writeFileSync(temp,JSON.stringify({files:[...this.grants],folders:[...this.folders],signingKey:this.signingKey}));fs.renameSync(temp,this.state);return p;}
+ saveAccess(){fs.mkdirSync(path.dirname(this.state),{recursive:true});const temp=this.state+'.tmp';fs.writeFileSync(temp,JSON.stringify({files:[...this.grants],folders:[...this.folders],signingKey:this.signingKey}));fs.renameSync(temp,this.state);}
+ remember(p,document=false){p=canonical(p);this.supported(p);this.grants.add(key(p));if(document)this.folders.add(canonical(path.dirname(p)));this.saveAccess();return p;}
  supported(p){if(!EXTENSIONS.has(path.extname(p).toLowerCase()))throw Error('Этот тип файла не поддерживается');}
  permitted(p){return this.grants.has(key(p))||[...this.folders].some(folder=>inside(p,folder));}
- resolve(data){let p;const rel=typeof data.path==='string'?data.path.replaceAll('\\','/'):'',parent=data.documentPath&&canonical(path.dirname(data.documentPath)),knownParent=parent&&[...this.folders].some(folder=>key(folder)===key(parent));
-  if(knownParent&&typeof rel==='string'&&rel&&!path.isAbsolute(rel)&&!path.win32.isAbsolute(rel)&&!rel.includes('\0')){const relative=canonical(path.resolve(parent,rel));if(this.permitted(relative)&&fs.existsSync(relative)){this.supported(relative);return relative;}}
-  if(data.nativePath){if(!path.isAbsolute(data.nativePath))throw Error('Нужен полный путь к оригиналу');p=canonical(data.nativePath)}else{if(!rel||path.isAbsolute(rel)||path.win32.isAbsolute(rel)||rel.includes('\0')||rel.split('/').includes('..'))throw Error('Некорректный относительный путь');p=canonical(path.join(knownParent?parent:this.root,rel));}
+ resolve(data){
+  let p;
+  const rel=typeof data.path==='string'?data.path.replaceAll('\\','/'):'';
+  const parent=data.documentPath&&canonical(path.dirname(data.documentPath)),knownParent=parent&&[...this.folders].some(folder=>key(folder)===key(parent));
+  const relativePath=rel&&!path.isAbsolute(rel)&&!path.win32.isAbsolute(rel)&&!rel.includes('\0');
+  if(knownParent&&relativePath){
+   const relative=canonical(path.resolve(parent,rel)),permitted=this.permitted(relative);
+   if(permitted&&(fs.existsSync(relative)||!data.nativePath)){this.supported(relative);return relative;}
+   if(!data.nativePath)throw Error('Подключите папку, в которой находится оригинал');
+  }
+  if(data.nativePath){if(!path.isAbsolute(data.nativePath))throw Error('Нужен полный путь к оригиналу');p=canonical(data.nativePath)}
+  else{if(!relativePath||rel.split('/').includes('..'))throw Error('Некорректный относительный путь');p=canonical(path.join(this.root,rel));}
   if(!this.permitted(p))throw Error('Выберите оригинал кнопкой «Заменить», чтобы предоставить доступ');this.supported(p);return p;
  }
  signature(p){return crypto.createHmac('sha256',this.signingKey).update(key(p)).digest('hex');}
@@ -37,6 +47,15 @@ class FileBridge {
  async openURI(raw){const u=new URL(raw);if(u.protocol!=='pipelinestudio:'||u.hostname!=='open')throw Error('Некорректная ссылка Studio');const p=this.resolve({nativePath:u.searchParams.get('path')}),given=u.searchParams.get('key')||'',expected=this.signature(p);if(given.length!==expected.length||!crypto.timingSafeEqual(Buffer.from(given),Buffer.from(expected)))throw Error('Ссылка не принадлежит этой Studio. Откройте HTML в приложении и замените источник.');const action=u.searchParams.get('action')||'open';if(!['open','folder'].includes(action))throw Error('Неизвестная команда ссылки Studio');return this.command(action,{nativePath:p});}
  async command(route,data={}){
   if(!data||typeof data!=='object'||Array.isArray(data))throw Error('Некорректная команда');
+  if(route==='pick-folder'){
+   const chosen=await this.picker(route,data);if(!chosen)return {cancelled:true};
+   const folder=canonical(chosen);if(!fs.statSync(folder).isDirectory())throw Error('Выберите папку с материалами');
+   if(!this.folders.has(folder)){
+    this.folders.add(folder);
+    try{this.saveAccess();}catch(error){this.folders.delete(folder);throw error;}
+   }
+   return {name:path.basename(folder)||folder};
+  }
   if(['pick','pick-document','pick-save'].includes(route)){const chosen=await this.picker(route,data);if(!chosen)return {cancelled:true};if(route==='pick-save'&&!/\.html?$/i.test(chosen))throw Error('Сохраните документ как HTML');const p=this.remember(chosen,route!=='pick'),info=await this.metadata(p,route!=='pick');info.openURL=this.openURL(p);if(data.documentPath)info.path=portablePath(path.dirname(data.documentPath),p);return info;}
   const p=this.resolve(data);
   if(route==='stat')return this.metadata(p);

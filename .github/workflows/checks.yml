@@ -13,7 +13,7 @@ jobs:
           node-version: '24'
       - run: python tools/checksums.py
       - run: python tests/test_docker.py
-      - run: npm install --no-save --package-lock=false playwright
+      - run: npm ci
       - run: npx playwright install --with-deps chromium
       - run: python tests/run_checks.py --browser
   desktop-windows:
@@ -27,8 +27,10 @@ jobs:
         with:
           node-version: '24'
           cache: npm
-          cache-dependency-path: desktop/package-lock.json
-      - run: npm install --no-save --package-lock=false playwright
+          cache-dependency-path: |
+            package-lock.json
+            desktop/package-lock.json
+      - run: npm ci
       - run: tools\build-windows.bat
         shell: cmd
       - run: node tests/test_desktop_files.js
@@ -55,10 +57,12 @@ jobs:
         with:
           node-version: '24'
           cache: npm
-          cache-dependency-path: desktop/package-lock.json
+          cache-dependency-path: |
+            package-lock.json
+            desktop/package-lock.json
       - run: sudo apt-get update && sudo apt-get install -y rpm2cpio cpio
       - run: tools/build-linux.sh
-      - run: npm install --no-save --package-lock=false playwright
+      - run: npm ci
       - run: npx playwright install --with-deps chromium
       - name: Test the extracted Linux portable
         run: |

@@ -1,9 +1,9 @@
 'use strict';
-const fs=require('fs'),path=require('path'),assert=require('assert/strict'),{spawnSync}=require('child_process'),{playwright:pw,launchOptions,desktopExecutable:exe}=require('./browser_runtime');
+const fs=require('fs'),path=require('path'),assert=require('assert/strict'),{spawnSync}=require('child_process'),{playwright:pw,launchOptions,desktopExecutable:exe,screenshotDir}=require('./browser_runtime');
 const {fileURLToPath}=require('node:url');
 const B=path.resolve(__dirname,'..');fs.mkdirSync(path.join(B,'qa'),{recursive:true});
 const version=fs.readFileSync(path.join(B,'VERSION'),'utf8').trim();
-const imageDir=path.join(B,process.platform==='win32'?'docs/images/desktop':'qa'),base=fs.mkdtempSync(path.join(B,'qa/desktop-browser-')),profile=path.join(base,'profile'),source=path.join(base,'Author.html'),checks=[],errors=[],requests=[],check=(name,ok)=>{assert(ok,name);checks.push(name);console.log('PASS',name)};
+const imageDir=screenshotDir('desktop'),base=fs.mkdtempSync(path.join(B,'qa/desktop-browser-')),profile=path.join(base,'profile'),source=path.join(base,'Author.html'),checks=[],errors=[],requests=[],check=(name,ok)=>{assert(ok,name);checks.push(name);console.log('PASS',name)};
 const doc={format:'pipeline-studio',schemaVersion:6,id:'desktop-test',title:'Оригиналы',revision:0,materials:[],pages:[{id:'p',title:'Лист',nodes:[{id:'block',type:'block',title:'Источники',x:120,y:120,w:240,h:100,materials:[]}],edges:[],buses:[],groups:[],drawings:[]}]};fs.writeFileSync(source,'<script id="pipeline-document" type="application/json">'+JSON.stringify(doc)+'</script>');
 const files=fs.readdirSync(path.join(B,'documents')).filter(n=>/^0[1-6] /.test(n)).sort().map(n=>{const p=path.join(base,n);fs.copyFileSync(path.join(B,'documents',n),p);return p});
 const dispatchOriginal=(uri,env)=>{

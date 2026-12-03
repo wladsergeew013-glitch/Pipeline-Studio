@@ -1,12 +1,12 @@
 'use strict';
-const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict'),os=require('node:os');
-let pw;try{pw=require('playwright')}catch{pw=require(path.join(os.homedir(),'.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright'))}
+const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
+const {playwright:pw,launchOptions}=require('./browser_runtime');
 const B=path.resolve(__dirname,'..'),checks=[],errors=[],check=(name,ok=true)=>{assert.ok(ok,name);checks.push(name);console.log('PASS',name)};
 const n=(id,x,y,extra={})=>({id,title:id,type:'block',x,y,w:160,h:80,fontSize:15,materials:[],icons:[],...extra});
 const edge=(id,source,target,extra={})=>({id,source,target,sourcePort:'right',targetPort:'left',arrow:true,...extra});
 const table=()=>n('table',80,140,{type:'table',title:'Список видов чертежей',w:280,table:{autoSize:true,widths:[280],heights:[0,0],cells:[[{text:'Схема фундамента',rowspan:1,colspan:1}],[{text:'Армирование',rowspan:1,colspan:1}]]}});
 const doc=()=>({format:'pipeline-studio',schemaVersion:6,id:'v073',title:'Проверка ссылок',materials:[{id:'legacy',kind:'page',title:'data:page/id,p2',url:'data:page/id,p2'},{id:'web',kind:'link',title:'Инструкция',url:'https://example.invalid'}],viewState:{compact:false,collapsed:{p:[],p2:[]}},pages:[{id:'p',title:'Основной лист',nodes:[table(),n('a',600,140),n('b',600,350),n('end',950,250)],edges:[],buses:[],groups:[],drawings:[],layoutOptions:{autoSpace:false,busSymmetry:false}},{id:'p2',title:'Другой лист',nodes:[n('remote',120,120,{title:'Удалённый этап'})],edges:[],buses:[],groups:[],drawings:[],layoutOptions:{autoSpace:false}}]});
-(async()=>{const executablePath=process.env.STUDIO_CHROMIUM||path.join(os.homedir(),'AppData/Local/ms-playwright/chromium-1223/chrome-win64/chrome.exe'),browser=await pw.chromium.launch({headless:true,...(fs.existsSync(executablePath)?{executablePath}:{})}),p=await browser.newPage({viewport:{width:1600,height:1000}});p.on('pageerror',e=>errors.push(String(e)));p.setDefaultTimeout(6000);
+(async()=>{const browser=await pw.chromium.launch(launchOptions),p=await browser.newPage({viewport:{width:1600,height:1000}});p.on('pageerror',e=>errors.push(String(e)));p.setDefaultTimeout(6000);
  const reset=async(readOnly=false)=>p.evaluate(async({d,readOnly})=>{Studio.state.dirty=false;await Studio.activateDocument(d,{name:'Demo.html',readOnly});const s=Studio.state,pg=s.project.pages[0],t=pg.nodes[0];pg.edges=[...t.table.rowIds.map((r,i)=>({id:'t'+i,source:t.id,target:i?'b':'a',sourcePort:Studio.Core.ports(t).find(p=>p.rowId===r&&p.side==='right').id,targetPort:'left',arrow:true,label:i?'Вторая':'Первая'})),{id:'ae',source:'a',target:'end',sourcePort:'right',targetPort:'left',arrow:true},{id:'be',source:'b',target:'end',sourcePort:'right',targetPort:'left',arrow:true}];s.view={x:60,y:40,z:1};s.rightHidden=false;Studio.render();}, {d:doc(),readOnly});
  const select=async id=>p.evaluate(id=>{const s=Studio.state;s.selected=new Set([id]);s.selectedEdges.clear();s.selectedEdge=s.selectedBus=null;Studio.render()},id);
  const openTable=async()=>{await select('table');await p.locator('[data-action=table-edit]').click()};
@@ -59,7 +59,33 @@ const doc=()=>({format:'pipeline-studio',schemaVersion:6,id:'v073',title:'Про
   await p.evaluate(()=>{const s=Studio.state,pg=s.project.pages[0];pg.nodes.find(n=>n.id==='table').relativeLock=true;s.selected=new Set(['a']);Studio.render()});const positions=await p.evaluate(()=>Studio.state.project.pages[0].nodes.map(n=>[n.id,n.x,n.y]));await p.keyboard.press('ArrowRight');check('Independent child movement does not move its relative-locked parent',await p.evaluate(()=>Studio.state.project.pages[0].nodes[0].x)===positions[0][1]&&await p.evaluate(()=>Studio.state.project.pages[0].nodes[1].x)===positions[1][1]+1);
   await p.evaluate(()=>Studio.home());check('Recent document card has a single clear open command',await p.locator('[data-recent]').first().innerText()==='Открыть'&&await p.locator('[data-recent-file]').count()===0);await p.locator('[data-recent]').first().click();await p.waitForSelector('#stage');check('Recent open restores the latest unsaved document changes',await p.evaluate(()=>Studio.state.project.pages[0].nodes[1].x)===positions[1][1]+1);
    await p.evaluate(async()=>{const d=Studio.document;d.path='Проект/Demo.html';d.name='Demo.html';Studio.state.dirty=true;await Studio.save();await Studio.home();});check('Home offers file opening without the removed project folder command',await p.locator('#home-folder').count()===0&&await p.locator('#home-open').count()===1);check('Recent card includes the known document folder and filename',await p.locator('.recent-info').first().innerText().then(t=>t.includes('Проект/Demo.html')));await p.screenshot({path:path.join(B,'qa/v073-home.png')});
-  await reset();await openTable();await p.screenshot({path:path.join(B,'qa/v073-editor.png')});check('Compact spreadsheet editor has no cell scrollbars or horizontal grid overflow',await p.locator('#table-grid').evaluate(el=>el.scrollWidth<=el.clientWidth+2)&&await p.locator('.editable-cell').first().evaluate(el=>getComputedStyle(el).overflowX!=='scroll'));check('No JavaScript errors during the new workflows',errors.length===0);
+  await reset();await openTable();await p.screenshot({path:path.join(B,'qa/v073-editor.png')});check('Compact spreadsheet editor has no cell scrollbars or horizontal grid overflow',await p.locator('#table-grid').evaluate(el=>el.scrollWidth<=el.clientWidth+2)&&await p.locator('.editable-cell').first().evaluate(el=>getComputedStyle(el).overflowX!=='scroll'));
+  await p.locator('[data-close]').click();
+  await p.evaluate(()=>{
+   Studio.state.project.materials.push(
+    {id:'slow-image',title:'Медленный источник',kind:'image',path:'slow.png'},
+    {id:'fast-image',title:'Быстрый источник',kind:'image',path:'fast.png'}
+   );
+   window.STUDIO_DESKTOP={call:async(route,{path})=>{
+    if(route!=='stat')throw Error('Unexpected temporary desktop command '+route);
+    if(path==='slow.png')await new Promise(resolve=>{window.finishSlowSource=resolve;});
+    return {state:'ok',fileURL:new URL('documents/06 Тестовая картинка.png',location.href).href};
+   }};
+   Studio.registry();
+   window.initialPreview=Studio.openMaterial('slow-image');
+  });
+  await p.waitForFunction(()=>window.finishSlowSource);
+  await p.locator('[data-mopen=fast-image]').click();
+  await p.getByRole('dialog',{name:'Быстрый источник'}).waitFor();
+  await p.evaluate(async()=>{window.finishSlowSource();await window.initialPreview;window.finishSlowSource=null;});
+  check('A slow source cannot replace a preview requested later',await p.getByRole('dialog',{name:'Быстрый источник'}).isVisible());
+  await p.locator('[data-close]').click();
+  await p.evaluate(()=>{window.initialPreview=Studio.openMaterial('slow-image');});
+  await p.waitForFunction(()=>window.finishSlowSource);
+  await p.locator('[data-close]').click();
+  await p.evaluate(async()=>{window.finishSlowSource();await window.initialPreview;delete window.STUDIO_DESKTOP;});
+  check('Closing the materials window cancels a preview still loading',await p.locator('.modal').count()===0);
+  check('No JavaScript errors during the new workflows',errors.length===0);
  }catch(e){await p.screenshot({path:path.join(B,'qa/v073-failure.png')});console.log('FAILURE STATE',await p.evaluate(()=>({home:Studio.state.home,url:location.href,body:document.body.innerText.slice(-2000)})));throw e;}finally{fs.writeFileSync(path.join(B,'qa/browser-v073.json'),JSON.stringify({checks,errors,chromium:browser.version()},null,2));await browser.close()}
  console.log('TOTAL',checks.length);
 })().catch(e=>{console.error(e);process.exitCode=1});

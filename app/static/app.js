@@ -1277,7 +1277,25 @@ async function selectFolder(){
  return new Promise(resolve=>{const i=document.createElement('input');i.type='file';i.webkitdirectory=true;i.multiple=true;i.hidden=true;document.body.append(i);i.onchange=()=>{const fs=[...i.files],files=new Map();for(const f of fs){const parts=(f.webkitRelativePath||f.name).split('/');parts.shift();files.set(parts.join('/'),f);}const name=fs[0]?.webkitRelativePath.split('/')[0]||'Папка';i.remove();resolve({root:null,files,name});};i.oncancel=()=>{i.remove();resolve(null);};i.click();});
 }
 async function folderEntries(handle,prefix='',out=[]){for await(const [name,h] of handle.entries()){if(out.length>10000)throw Error('В папке больше 10 000 файлов. Выберите папку конкретного проекта.');const path=prefix+name;if(h.kind==='directory')await folderEntries(h,path+'/',out);else out.push({path,handle:h});}return out;}
-async function bindFolder(){const choice=await selectFolder();if(!choice)return;DOC.root=choice.root;DOC.files=choice.files||new Map();DOC.folderName=choice.name;if(DOC.handle&&DOC.root?.resolve){const parts=await DOC.root.resolve(DOC.handle).catch(()=>null);if(parts)DOC.path=choice.name+'/'+parts.join('/');}DOC.sessionFiles.clear();for(const u of DOC.urls.values())URL.revokeObjectURL(u);DOC.urls.clear();await rememberDocument();await primeImages();render();toast('Папка подключена: '+choice.name+'. Файлы не копируются в HTML.',6500);}
+async function bindFolder(){
+ const ctx=operationContext(),doc=ctx.doc,native=desktopAvailable()&&doc.nativePath;
+ const choice=native?await nativeCall('pick-folder',{documentPath:doc.nativePath}):await selectFolder();
+ if(!choice||choice.cancelled||!contextCurrent(ctx))return false;
+ if(!native){
+  const parts=doc.handle&&choice.root?.resolve?await choice.root.resolve(doc.handle).catch(()=>null):null;
+  if(!contextCurrent(ctx))return false;
+  doc.root=choice.root;doc.files=choice.files||new Map();
+  if(parts)doc.path=choice.name+'/'+parts.join('/');
+  doc.sessionFiles.clear();
+  for(const url of doc.urls.values())URL.revokeObjectURL(url);
+  doc.urls.clear();
+ }
+ doc.folderName=choice.name;S.materialChecks.clear();
+ await rememberDocument();if(!contextCurrent(ctx))return false;
+ await primeImages();if(!contextCurrent(ctx))return false;
+ render();toast('Папка подключена: '+choice.name+'. Файлы не копируются в HTML.',6500);
+ return true;
+}
 function validRelative(s){if(typeof s!=='string')return false;const text=s.replace(/\\/g,'/');if(!text||/^\/|^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(text)||/[\x00-\x1f]/.test(text))return false;return !text.split('/').some(p=>p==='..'||/^%2e/i.test(p));}
 function httpURL(s){try{const u=new URL(s);return ['https:','http:'].includes(u.protocol)&&!u.username&&!u.password?u.href:null;}catch{return null;}}
 function materialPath(m,preview=false){return (preview?m.previewPath:m.path)||'';}
@@ -1472,7 +1490,13 @@ function v4NodeHTML(n,print=false){
 }
 function portDescription(n,p){if(p.rowId){const r=n.table?.rowIds.indexOf(p.rowId);return `${portLabels[p.side]} · строка ${(r??0)+1}`;}return (portLabels[p.side]||p.side)+' · блок';}
 function renderScene(){if(S.home||!S.project||!$('#nodes'))return;const checked=S.dragMovement?.feedback,pg=page();S.display=checked?.display&&checked.nodes===pg.nodes&&checked.edges===pg.edges&&checked.buses===pg.buses?checked.display:C.display(pg,collapsed(),S.compact,S.folded,{collapsedRows:collapsedRows(),tableClassViews:S.tableClassViews,labelScope:currentLabelScope()?.id});setSceneMarkup($('#frames'),labelFrames(S.display));renderLabelScope();const existing=new Map([...$('#nodes').children].map(el=>[el.dataset.node,el]));
- if(S.dragMoving&&existing.size===S.display.nodes.length&&S.display.nodes.every(n=>existing.has(n.id))){for(const n of S.display.nodes){const el=existing.get(n.id);el.style.left=n.x+'px';el.style.top=n.y+'px';el.style.width=n.w+'px';el.style.height=n.h+'px';}}
+ if(S.dragMoving&&existing.size===S.display.nodes.length&&S.display.nodes.every(n=>existing.has(n.id))){
+  for(const n of S.display.nodes){
+   const el=existing.get(n.id),point=n.junction||n.importPoint;
+   el.style.left=(point?n.x+n.w/2:n.x)+'px';el.style.top=(point?n.y+n.h/2:n.y)+'px';
+   if(!point){el.style.width=n.w+'px';el.style.height=n.h+'px';}
+  }
+ }
  else{const container=$('#nodes'),keep=new Set();for(const n of S.display.nodes){const html=nodeHTML(n);let el=existing.get(n.id);if(!el||nodeMarkup.get(el)!==html){const template=document.createElement('template');template.innerHTML=html;const next=template.content.firstElementChild;nodeMarkup.set(next,html);if(el)el.replaceWith(next);else container.append(next);el=next;}keep.add(n.id);}for(const [id,el] of existing)if(!keep.has(id))el.remove();}renderEdges();renderInk();transform();updateConnectStatus();highlightCommonPorts();renderGuides();}
 function v4RenderEdges(){
  if(!S.display||!$('#edges'))return;const bundle=C.bundleRoutes(S.display);S.bundle=bundle;
@@ -1631,7 +1655,9 @@ function v3ChoosePort(node,port){
 }
 function samePort(n,a,b){const p=C.port(n,a),q=C.port(n,b);return p.side===q.side&&Math.abs(p.x-q.x)+Math.abs(p.y-q.y)<.01;}
 function makeConnection(source,sourcePort,target,targetPort){
- const pg=page(),node=pg.nodes.find(n=>n.id===source),recipient=pg.nodes.find(n=>n.id===target),edge={id:C.uid('edge'),source,sourcePort,target,targetPort,arrow:!recipient?.junction,dashed:false,label:''};
+ const pg=page(),node=pg.nodes.find(n=>n.id===source),recipient=pg.nodes.find(n=>n.id===target);
+ for(const end of [node,recipient])if(end?.importPoint){end.junction=true;delete end.importPoint;}
+ const edge={id:C.uid('edge'),source,sourcePort,target,targetPort,arrow:!recipient?.junction,dashed:false,label:''};
  const annotation=recipient?.type==='comment'||recipient?.type==='note'&&!recipient.flowNode;
  if(node?.type==='decision'&&!annotation){
   const used=new Set(pg.edges.filter(e=>e.source===source&&!C.edgeRelationship(pg,e)?.annotation).map(C.decisionResult)),result=['yes','no'].find(value=>!used.has(value));
@@ -1643,7 +1669,7 @@ function connectPorts(source,sourcePort,target,targetPort){
  if(!validConnectionPorts(source,sourcePort,target,targetPort))return;
  const a=page().nodes.find(n=>n.id===source),b=page().nodes.find(n=>n.id===target);
  sourcePort=junctionOutputPort(S.display?.nodes.find(n=>n.id===source)||a,sourcePort,S.display?.nodes.find(n=>n.id===target)||b,targetPort);
- if(page().edges.some(e=>e.source===source&&e.target===target&&(a.junction||e.sourcePort===sourcePort)&&(b.junction||e.targetPort===targetPort))){toast('Эти порты уже соединены');renderScene();return;}
+ if(page().edges.some(e=>e.source===source&&e.target===target&&(a.junction||a.importPoint||e.sourcePort===sourcePort)&&(b.junction||b.importPoint||e.targetPort===targetPort))){toast('Эти порты уже соединены');renderScene();return;}
  change(()=>{const e=makeConnection(source,sourcePort,target,targetPort);page().edges.push(e);
   S.selectedEdge=e.id;S.selectedEdges=new Set([e.id]);S.selectedBus=null;S.selected.clear();
  });toast('Порты соединены. Блок входит в цепочку по этой связи.');
@@ -1861,9 +1887,13 @@ function contextMenu(e){
  if(nd?.hasAttribute('data-junction')){
   const junction=page().nodes.find(n=>n.id===nd.dataset.node);
   if(!junction||junction.editLocked)return;
-  const menu=openCanvasMenu('canvas-context',contextCommand('Начать связь','chain','data-junction-start')+contextCommand('Удалить узел','trash','data-junction-delete'),e.clientX,e.clientY);
-  $('#canvas-context [data-junction-start]').onclick=()=>{closeCanvasMenu();resetConnectionCommand();choosePort(junction.id,'right');};
-  $('#canvas-context [data-junction-delete]').onclick=()=>{closeCanvasMenu();S.selected=new Set([junction.id]);S.selectedEdges.clear();S.selectedBuses.clear();S.selectedDrawings.clear();S.selectedEdge=S.selectedBus=S.selectedDrawing=null;deleteSelectionV075();};
+  const canRemove=C.junctionPassage(page(),junction.id);
+  const menu=openCanvasMenu('canvas-context',contextCommand('Начать связь','chain','data-junction-start')+
+   (canRemove?contextCommand('Убрать узел с линии','undo','data-junction-remove'):'')+
+   contextCommand('Удалить узел и связи','trash','data-junction-delete'),e.clientX,e.clientY);
+  $('[data-junction-start]',menu).onclick=()=>{closeCanvasMenu();resetConnectionCommand();choosePort(junction.id,'right');};
+  if(canRemove)$('[data-junction-remove]',menu).onclick=()=>{closeCanvasMenu();removeJunctionFromLine(junction.id);};
+  $('[data-junction-delete]',menu).onclick=()=>{closeCanvasMenu();S.selected=new Set([junction.id]);S.selectedEdges.clear();S.selectedBuses.clear();S.selectedDrawings.clear();S.selectedEdge=S.selectedBus=S.selectedDrawing=null;deleteSelectionV075();};
   return;
  }
  const split=ed&&junctionOnLine(e,ed);
@@ -2110,16 +2140,17 @@ function v5ShowNodeMaterials(n,kind){
  modal('Материалы — '+n.title,`<div class="stack material-list">${ms.map(m=>`<button data-view-material="${esc(m.id)}"><span class="material-type-icon">${sign(m.kind)}</span><span><strong>${esc(m.title)}</strong><small>${esc(typeName[m.kind]||m.kind)}${m.kind==='page'?' · откроется подтверждение перехода':''}</small></span><span class="spacer"></span><span>›</span></button>`).join('')||'<p>Материалов этого типа нет.</p>'}</div>`,'',true);
  $$('[data-view-material]').forEach(b=>b.onclick=caught(()=>openMaterial(b.dataset.viewMaterial)));
 }
-async function v5OpenMaterial(id,sizeKey){
- const ctx=operationContext(),parent=registryReturn();const m=mat(id);if(!m)return toast('Материал не найден');
+async function v5OpenMaterial(id,sizeKey,parent,current){
+ const m=mat(id);if(!m)return toast('Материал не найден');
  if(m.kind==='page'||m.url?.startsWith('data:page/id,')){
   const pid=(m.url||'').split(',')[1],index=S.project.pages.findIndex(p=>p.id===pid),same=index===S.pageIndex;
   modal('Переход на страницу',`<p class="material-long-title">${esc(m.title)}</p><div class="notice">Это внутренняя ссылка, а не файл. ${index<0?'Связанная страница отсутствует.':same?'Вы уже на этой странице. Камера не перемещалась.':'Страница: '+esc(S.project.pages[index].title)}</div>`,index>=0&&!same?'<button id="go-material-page" class="primary">Перейти на страницу</button>':'',true);
   if($('#go-material-page'))$('#go-material-page').onclick=()=>{closeModal();switchPage(index);S.selected.clear();render();fit();};return;
  }
  let url='',preview='',error='',previewError='';try{url=await resolveMaterial(m);}catch(e){if(e.name==='AbortError')return;error=e.message;}
+ if(!current())return;
  try{if(m.previewMaterial)preview=await resolveMaterial(mat(m.previewMaterial));else if(m.previewPath||m.previewNativePath||m.previewURL||m.previewAsset)preview=await resolveMaterial(m,true);}catch(e){if(e.name==='AbortError')return;previewError=e.message;}
- if(!contextCurrent(ctx))return;
+ if(!current())return;
  const info=`<p class="material-long-title">${fileIcon(m)} <strong>${esc(m.filename||m.title)}</strong></p><p class="material-path muted">${esc(locationText(m))} · ${esc(typeName[m.kind]||m.kind)}</p>`;
  let content=info,visual=false;
  if(!url&&!preview)content+=`<div class="notice warn">${esc(error||previewError||'Браузер ещё не имеет доступа к папке материалов. Укажите корневую папку, в которой лежит HTML документа.')}<div class="row wrap"><button id="viewer-bind-folder">Подключить папку</button>${S.readOnly?'':'<button id="viewer-edit-path">Исправить путь</button>'}</div></div>`;
@@ -2139,8 +2170,11 @@ async function v5OpenMaterial(id,sizeKey){
  const external=url?`<a class="button-link" href="${esc(url)}" data-material-action="external" data-material-id="${esc(m.id)}">Открыть отдельно</a>`:'',back='<button type="button" id="back-registry">К материалам</button>';
  if(visual)materialPreviewDialog(m.title,content,back+external,sizeKey);
  else modal(m.title,content,external+'<span class="spacer"></span>'+back,false,sizeKey);
- if(parent)currentModal.onDismiss=()=>restoreRegistry(parent);
- $('#back-registry').onclick=()=>parent?dismissModal():registry();if($('#viewer-bind-folder'))$('#viewer-bind-folder').onclick=caught(async()=>{await bindFolder();await openMaterial(id);});if($('#viewer-edit-path'))$('#viewer-edit-path').onclick=()=>editMaterial(id);
+ const viewer=currentModal;
+ if(parent)viewer.onDismiss=()=>restoreRegistry(parent);
+ $('#back-registry').onclick=()=>parent?dismissModal():registry();
+ if($('#viewer-bind-folder'))$('#viewer-bind-folder').onclick=caught(async()=>{if(await bindFolder()&&currentModal===viewer)await openMaterial(id,parent);});
+ if($('#viewer-edit-path'))$('#viewer-edit-path').onclick=()=>editMaterial(id);
  const video=$('video',$('.modal'));if(video){video.onloadedmetadata=()=>{if(m.startAt)video.currentTime=Math.min(m.startAt,Number.isFinite(video.duration)?Math.max(0,video.duration-.1):m.startAt);};video.onerror=()=>{const message=$('#media-error',video.parentElement);message.textContent='Не удалось воспроизвести видео. Проверьте доступ к файлу или откройте его отдельно.';message.hidden=false;};}
 }
 function bulkRelink(){
@@ -2371,9 +2405,10 @@ function tableEditor(node){
  const resizeEditor=new ResizeObserver(()=>{if(!$('#table-grid'))return;requestAnimationFrame(()=>{if($('#table-grid')){sync();refreshMetrics();}});});resizeEditor.observe(dialog);const oldDisconnect=observer.disconnect.bind(observer);observer.disconnect=()=>{resizeEditor.disconnect();oldDisconnect();};
 }
 function reviewProjectLinks(){
- const project=S.project,issues=C.navigationIssues(project);
+ const project=S.project,issues=[...C.navigationIssues(project),...project.pages.flatMap(pg=>
+  C.openImportedConnections(pg).map(item=>({...item,pageId:pg.id,kind:'open-end'})))];
  const sheetNames=new Map(project.pages.map(pg=>[pg.id,pg.title]));
- const labels={sheet:'Переход ведёт на удалённый лист',source:'Привязка ведёт к удалённому источнику',target:'Внутренняя ссылка ведёт к удалённой цели'};
+ const labels={sheet:'Переход ведёт на удалённый лист',source:'Привязка ведёт к удалённому источнику',target:'Внутренняя ссылка ведёт к удалённой цели','open-end':'Открытый конец импортированной связи'};
  const options=Object.entries(labels).map(([id,title])=>`<option value="${id}">${title}</option>`).join('');
  modal('Проверка схемы',`<div class="stack">
   ${issues.length?`<div class="project-review-filters">
@@ -2381,7 +2416,7 @@ function reviewProjectLinks(){
    <label class="field">Где искать<select id="review-link-page"><option value="">Везде в документе</option>${project.pages.map(pg=>`<option value="page:${esc(pg.id)}">${esc(pg.title)}</option>`).join('')}<option value="registry">Реестр материалов</option></select></label>
    <span id="review-link-count" role="status"></span>
   </div><div class="project-review-list" id="review-link-results"></div>`:
-  '<p class="project-review-clean">'+uiIcon('check')+' Переходы между листами, внутренние ссылки и привязки материалов в порядке.</p>'}
+  '<p class="project-review-clean">'+uiIcon('check')+' Переходы, привязки и концы импортированных связей в порядке.</p>'}
  </div>`,issues.length?`<button type="button" id="review-links-export">${uiIcon('download')} Скачать отчёт JSON</button>`:'',true);
  if(!issues.length)return;
  const list=$('#review-link-results'),type=$('#review-link-kind'),sheet=$('#review-link-page');
@@ -2391,7 +2426,7 @@ function reviewProjectLinks(){
   $('#review-link-count').textContent=`Показано ${filtered.length} из ${issues.length}`;
   list.innerHTML=filtered.map(({issue,index})=>`<article class="project-review-item">
    <div><strong>${esc(issue.title)}</strong><small>${esc(sheetNames.get(issue.pageId)||'Реестр материалов')} · ${labels[issue.kind]}${issue.targetId?' · '+esc(issue.targetId):''}</small></div>
-   <button type="button" data-review-link="${index}">${uiIcon('external')} ${issue.nodeId?'К блоку':'В материалы'}</button>
+   <button type="button" data-review-link="${index}">${uiIcon('external')} ${issue.kind==='open-end'?'К концу':issue.nodeId?'К блоку':'В материалы'}</button>
   </article>`).join('')||'<p class="muted">По выбранным фильтрам проблем нет.</p>';
  }
  type.onchange=sheet.onchange=rows;
@@ -3469,10 +3504,12 @@ function blockTextFields(n){
 }
 function nodeHTML(n,print=false,pg=page()){
  if(n.type==='label')return labelNodeHTML(n,print,pg);
- if(n.junction){
+ if(n.junction||n.importPoint){
   const pending=S.pendingPort?.node===n.id;
+  const title=n.importPoint?'Открытый конец связи':'Узел соединения';
   const add=print||S.readOnly||n.editLocked?'':`<span class="port junction-port ${pending?'pending':'free'}" role="button" tabindex="0" aria-label="Провести связь от узла" title="Провести связь от узла" data-owner="${esc(n.id)}" data-port="right">+</span>`;
-  return `<div class="node connection-junction ${!print&&S.selected.has(n.id)?'selected':''}" data-node="${esc(n.id)}" data-junction aria-label="Узел соединения" title="Узел соединения" style="left:${n.x+n.w/2}px;top:${n.y+n.h/2}px;--junction-color:${esc(n.stroke||'#536783')}">${add}</div>`;
+  const color=n.stroke&&n.stroke!=='transparent'?n.stroke:'#536783';
+  return `<div class="node connection-junction ${n.importPoint?'import-open-end':''} ${!print&&S.selected.has(n.id)?'selected':''}" data-node="${esc(n.id)}" data-junction aria-label="${title}" title="${title}" style="left:${n.x+n.w/2}px;top:${n.y+n.h/2}px;--junction-color:${esc(color)}">${add}</div>`;
  }
  const badgeIds=S.visibility.sources===false||sourceBadgeMode(n)==='hidden'?[]:[...new Set(n.materials||[])].filter(id=>mat(id));
  const isTable=!!n.table,definition=C.customBlockData(n)?.definition,custom=blockVisual(n)!=='auto',isDiamond=!custom&&n.type==='decision',isComment=!custom&&n.type==='comment',picked=S.selected.has(n.id)&&!print;
@@ -3557,9 +3594,9 @@ function v074RenderInspector(){
   const portSelect=(id,n,p,fallback)=>`<label class="field">${id==='source'?'Из блока':'В блок'}: ${esc(n.title.slice(0,55))}<select id="edge-${id}-port">${C.ports(n).map(x=>`<option value="${esc(x.id)}" ${x.id===p?'selected':''}>${esc(portDescription(n,x))}</option>`).join('')}</select></label>`;
   panel.innerHTML=`<header class="property-header"><span class="property-emblem">${uiIcon('arrow')}</span><div><small>СВЯЗЬ</small><strong>${esc(e.label||'Соединение блоков')}</strong></div></header>`+section('edge-label','Подпись',edgeLabelControls(e,src)+behaviorOption('edge-label-centered','По центру сегмента',e.labelCentered!==false,'Подпись располагается вдоль прямого участка связи')+labelSegmentControl(e),true,'text')+(S.readOnly?'':section('edge-view','Оформление',`<label class="field">Вид связи<select id="edge-style"><option value="orthogonal">Ортогональная</option><option value="wire" ${e.style==='wire'?'selected':''}>Провод · плавные углы</option><option value="straight" ${e.style==='straight'?'selected':''}>Прямая</option></select></label><div class="property-toggles"><label class="check-row"><input id="edge-arrow" type="checkbox" ${e.arrow?'checked':''}>В конце</label><label class="check-row"><input id="edge-arrow-start" type="checkbox" ${e.arrowStart?'checked':''}>В начале</label><label class="check-row"><input id="edge-dashed" type="checkbox" ${e.dashed?'checked':''}>Пунктир</label></div>${routeInspector(e)}${!e.bus?command('align-connection','magnet','Переместить конечный блок для прямой линии между подключёнными портами','Выровнять по портам','property-wide'):''}`,true,'wire')+section('edge-ports','Точки подключения',portSelect('source',src,e.sourcePort,'right')+portSelect('target',dst,e.targetPort,'left')+`<label class="check-row"><input id="edge-flow" type="checkbox" ${e.flow!==false?'checked':''}>Учитывать в цепочке</label>`,false,'chain')+section('edge-bus','Гребёнка',e.bus?command('select-bus','bus','Настроить общую линию','Открыть гребёнку','property-wide'):`${command('combine-auto','bus','Объединить выделенные связи','Объединить связи','property-wide')}<small>Выберите ещё одну линию через Shift. Общий порт не обязателен.</small>`,false,'bus')+`<div class="property-footer">${command('delete','trash','Удалить связь','Удалить','danger')}</div>`);watchSections();highlightCommonPorts();return;}}
  const n=selected();if(!n||S.selected.size>1||S.selectedDrawing){v4RenderInspector();return;}
- if(n.junction){
+ if(n.junction||n.importPoint){
   const edges=page().edges.filter(e=>e.source===n.id||e.target===n.id);
-  panel.innerHTML=`<header class="property-header"><span class="property-emblem">${uiIcon('chain')}</span><strong>Узел соединения</strong></header><p class="property-subtitle">Связей: ${edges.length}</p>${!S.readOnly&&!n.editLocked?command('delete','trash','Удалить узел и его связи','Удалить узел','property-wide danger'):''}`;
+  panel.innerHTML=`<header class="property-header"><span class="property-emblem">${uiIcon('chain')}</span><strong>${n.importPoint?'Открытый конец связи':'Узел соединения'}</strong></header><p class="property-subtitle">Связей: ${edges.length}</p>${!S.readOnly&&!n.editLocked?command('delete','trash','Удалить точку и её связи','Удалить точку','property-wide danger'):''}`;
   return;
  }
  const editable=!S.readOnly,icons=(n.icons||[]).length;
@@ -3672,7 +3709,7 @@ function junctionOnLine(pointer,hit){
  return {edge,tap,points:route.points};
 }
 function junctionOutputPort(source,port,target,targetPort){
- return source.junction?C.junctionSide({x:source.x+source.w/2,y:source.y+source.h/2},C.endpoint(target,targetPort)):port;
+ return source.junction||source.importPoint?C.junctionSide({x:source.x+source.w/2,y:source.y+source.h/2},C.endpoint(target,targetPort)):port;
 }
 function connectionJunction(source,sourcePort,pointer,hit){
  if(S.addingBus||S.addingBusPair)return null;
@@ -3683,6 +3720,15 @@ function connectionJunction(source,sourcePort,pointer,hit){
  const point=existing?{x:existing.x+existing.w/2,y:existing.y+existing.h/2}:split.tap;
  const port=C.junctionSide(point,C.endpoint(source,sourcePort));
  return {node:existing||C.junctionNode(point.x,point.y,'junction-preview'),port,point,split};
+}
+function removeJunctionFromLine(id){
+ const result=C.removeJunctionFromLine(page(),id,S.bundle.routes);
+ if(!result)return;
+ change(()=>{
+  S.project.pages[S.pageIndex]=result.page;
+  S.selected.clear();S.selectedBuses.clear();S.selectedDrawings.clear();
+  S.selectedEdge=result.edge.id;S.selectedEdges=new Set([result.edge.id]);S.selectedBus=S.selectedDrawing=S.selectedSegment=null;
+ });
 }
 function insertConnectionJunction(split,pending=null,port=null){
  const pg=page(),node=C.junctionNode(split.tap.x,split.tap.y);
@@ -4322,8 +4368,8 @@ function canPreviewOffice(m){
  return desktopAvailable()&&m.kind==='document'&&!m.url&&(m.path||m.nativePath)&&
   [m.filename,m.path,m.nativePath].some(filename=>typeof filename==='string'&&['doc','sheet','slides'].includes(fileType({filename})));
 }
-async function openOfficePreview(m,ctx,sizeKey){
- const parent=registryReturn(),source=nativeSource(m),stamp=JSON.stringify(source);
+async function openOfficePreview(m,ctx,sizeKey,parent){
+ const source=nativeSource(m),stamp=JSON.stringify(source);
  const dialog=materialPreviewDialog(m.title||m.filename,'<div id="office-preview-content"></div>',
   `${parent?'<button type="button" id="office-preview-back">К материалам</button>':''}<button type="button" id="office-preview-retry" hidden>Повторить</button><button type="button" class="primary" data-material-action="external" data-material-id="${esc(m.id)}">${uiIcon('external')} Открыть оригинал</button>`,sizeKey);
  dialog.classList.add('office-preview-dialog');
@@ -4353,14 +4399,20 @@ async function openOfficePreview(m,ctx,sizeKey){
  retry.onclick=load;
  await load();
 }
-async function openMaterial(id){const sizeKey=JSON.stringify(['material-preview',S.project.id,id]),ctx=operationContext();await refreshMaterialRegistry();if(!contextCurrent(ctx))return;const m=findMaterial(id);if(!m)return toast('Материал не найден');
+let materialOpenVersion=0;
+async function openMaterial(id,parent=registryReturn()){
+ const ctx=operationContext(),origin=currentModal,request=++materialOpenVersion;
+ const current=()=>request===materialOpenVersion&&currentModal===origin&&contextCurrent(ctx,true);
+ await refreshMaterialRegistry();if(!current())return;
+ const m=findMaterial(id);if(!m)return toast('Материал не найден');
+ const sizeKey=JSON.stringify(['material-preview',S.project.id,id]);
  if(m.kind==='node')return jumpToNode(m.target);if(m.kind==='cell')return jumpToCell(m.target);
  if(m.kind==='page'||m.url?.startsWith('data:page/id,')){const pid=m.target?.pageId||m.url?.split(',')[1],index=S.project.pages.findIndex(p=>p.id===pid);if(index<0)return toast('Связанная страница отсутствует');closeModal();closeFilePopover();switchPage(index);S.selected.clear();S.selectedEdges.clear();S.selectedEdge=S.selectedBus=S.selectedDrawing=null;S.selectedDrawings?.clear();S.selectedBuses?.clear();render();fit();return;}
  if(m.kind==='document'&&!m.previewPath&&!m.previewNativePath&&!m.previewURL&&!m.previewMaterial&&!m.previewAsset){
-  return canPreviewOffice(m)?openOfficePreview(m,ctx,sizeKey):materialExternal(id);
+  return canPreviewOffice(m)?openOfficePreview(m,ctx,sizeKey,parent):materialExternal(id);
  }
  if(m.kind==='link'&&!m.embed)return materialExternal(id);
- return v5OpenMaterial(id,sizeKey);
+ return v5OpenMaterial(id,sizeKey,parent,current);
 }
 function locationText(m){if(m.kind==='page'||m.kind==='node'){const hit=C.internalTarget(S.project,m);return hit?hit.page.title+(hit.node?' / '+hit.node.title:' / весь лист'):'Цель внутренней ссылки удалена';}if(m.kind==='cell'){const hit=C.cellTarget(S.project,m.target);return hit?`${hit.page.title} / ${hit.node.title} / ячейка ${hit.row+1}:${hit.col+1}`:'Целевая ячейка не найдена';}return m.nativePath||m.path||m.url||m.filename||'Внутреннее хранилище';}
 function explorerLaunchURL(m){try{const u=new URL(m.nativeOpenURL||'');if(u.protocol!=='pipelinestudio:'||u.hostname!=='open'||!u.searchParams.get('path')||!u.searchParams.get('key'))return '';u.searchParams.set('action','folder');return u.href;}catch{return '';}}

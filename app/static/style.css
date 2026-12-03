@@ -511,6 +511,8 @@ body{-webkit-user-select:none;user-select:none}input,textarea,[contenteditable="
 .node.connection-junction::after{content:"";width:7px;height:7px;background:var(--junction-color);border-radius:50%}
 .node.connection-junction.selected,.node.connection-junction:hover{outline:1px solid var(--accent);outline-offset:0}
 .connection-junction .junction-port{left:100%;top:50%;margin-left:7px}
+.connection-junction.import-open-end::after{background:white;border:1.5px solid #b46518;opacity:0}
+.connection-junction.import-open-end:is(.selected,:hover)::after{opacity:1}
 @media print{.node.connection-junction::after{print-color-adjust:exact;-webkit-print-color-adjust:exact}}
 #connection-ghost{border:2px dashed var(--accent);border-radius:10px;background:var(--ghost-fill,#eef0ff);opacity:.74}
 #connection-ghost.has-template{border:0;background:transparent}

@@ -121,6 +121,48 @@ const deferred=()=>{let resolve;const promise=new Promise(r=>resolve=r);return {
   const pg=page([node('parent',300,400),node('image',0,0,{type:'image',anchorId:'parent',anchorX:10,anchorY:10,editLocked:true})]);
   const out=C.deleteSelection(pg,{node:['parent','image']});assert(out.nodes.some(n=>n.id==='parent'));assert.equal(out.nodes.find(n=>n.id==='image').anchorId,'parent');assert.deepEqual(C.display(out,new Set(),false).nodes,C.display(pg,new Set(),false).nodes);
  });
+ await test('Isolating or copying the endpoints preserves the junction between them',()=>{
+  const junction=C.junctionNode(280,90,'junction'),pg=page([
+   node('start',100,60),node('end',480,60),node('external',100,230),junction,
+   node('label',70,20,{type:'label',labelMode:'frame',labelMembers:['start','end']})
+  ],[edge('before','start','junction'),edge('after','junction','end'),edge('shared','external','junction')]);
+  const scoped=C.display(pg,new Set(),false,new Set(),{labelScope:'label'});
+  assert.deepEqual(scoped.edges.map(e=>e.id).sort(),['after','before']);
+  const copied=C.insertSelection(C.createPage('Destination'),C.captureSelection(pg,['start','end']));
+  assert.equal(copied.page.edges.length,2);
+  assert.notEqual(copied.page.nodes.find(n=>n.junction).id,'junction');
+  assert.ok(!C.collapseState(pg,new Set(['label'])).hidden.has('junction'));
+  pg.edges.pop();
+  assert.ok(C.collapseState(pg,new Set(['label'])).hidden.has('junction'));
+ });
+ await test('Removing a point preserves reversed arrow direction, caption and authored bends',()=>{
+  const pg=page([node('a',100,200),node('b',500,80)],[
+   edge('original','a','b',{arrow:false,arrowStart:true,parentRole:'target',label:'Branch label',
+    manualRouteMode:'junction',manualRoute:[{dx:100,dy:0},{dx:100,dy:-120}]})
+  ]);
+  const points=C.bundleRoutes(C.display(pg,new Set(),false)).routes.get('original').points;
+  const tap=C.nearestRoutePoint(points,{x:320,y:160}),dot=C.junctionNode(tap.x,tap.y,'junction');
+  C.splitConnectionAt(pg,pg.edges[0],points,tap,dot);pg.nodes.push(dot);
+  const routes=C.bundleRoutes(C.display(pg,new Set(),false)).routes;
+  const restored=C.removeJunctionFromLine(pg,'junction',routes);
+  assert.deepEqual([restored.edge.id,restored.edge.source,restored.edge.target,restored.edge.arrow,restored.edge.label],['original','b','a',true,'Branch label']);
+  assert.deepEqual(restored.page.nodes.map(n=>n.id),['a','b']);
+  const path=C.bundleRoutes(C.display(restored.page,new Set(),false)).routes.get('original').points;
+  assert.deepEqual(path.map(({x,y})=>[x,y]),[...points].reverse().map(({x,y})=>[x,y]));
+ });
+ await test('Removing a point preserves a condition glyph and respects protected attachments',()=>{
+  const pg=page([node('a',100,60,{type:'decision'}),C.junctionNode(315,90,'junction'),node('b',500,60)],[
+   edge('first','a','junction',{arrow:false,decisionResult:'yes',labelDisplay:'check'}),
+   edge('last','junction','b',{label:'Second label'})
+  ]);
+  assert.equal(C.junctionPassage(pg,'junction'),null);
+  pg.edges[1].label='';
+  const routes=C.bundleRoutes(C.display(pg,new Set(),false)).routes;
+  pg.drawings=[{id:'locked',type:'line',anchor:'junction',points:[{x:0,y:0},{x:20,y:20}],editLocked:true}];
+  assert.equal(C.removeJunctionFromLine(pg,'junction',routes),null);
+  pg.drawings=[];
+  assert.equal(C.removeJunctionFromLine(pg,'junction',routes).edge.labelDisplay,'check');
+ });
  await test('Moved source and signed link survive save, reopen and save again',async()=>{
   const a=app();a.context.fixture=project('Moved');await a.run("activateDocument(fixture,{name:'Process.html',nativePath:'D:\\\\Recipient\\\\Process.html'})");
   a.context.m={id:'moved',path:'materials/image.png',nativePath:'C:\\Author\\materials\\image.png',previewPath:'materials/preview.pdf',previewNativePath:'C:\\Author\\materials\\preview.pdf'};

@@ -1,5 +1,5 @@
 """Development helper; rasterizes emoji glyphs into transparent PNG assets.
-No font files are copied into the distribution. Requires Pillow + regex for regeneration.
+Install the Python dependencies for regeneration from requirements.txt.
 The shipped app uses already generated PNGs, not this build helper.
 """
 from pathlib import Path

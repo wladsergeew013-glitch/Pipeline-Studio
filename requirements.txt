@@ -1,0 +1,6 @@
+# Python dependencies for material fixtures and regenerating built-in assets.
+python-docx
+python-pptx
+reportlab
+Pillow
+regex
