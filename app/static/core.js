@@ -1425,6 +1425,7 @@ Core.insertSelection=function(pg,fragment,{dx=38,dy=38}={}){
  const remap=refs=>(refs||[]).filter(id=>ids.has(id)).map(id=>ids.get(id));
  for(const n of nodes){
   const old=n.id;n.id=ids.get(old);
+  delete n.blockNumber;
   if(Array.isArray(n.relativeExcluded))n.relativeExcluded=remap(n.relativeExcluded);
   if(n.type==='label')n.labelMembers=remap(n.labelMembers);
   n.anchorId=ids.get(n.anchorId)||null;
@@ -1456,6 +1457,24 @@ Core.insertSelection=function(pg,fragment,{dx=38,dy=38}={}){
  }
  if(drawings.length)(out.drawings||=[]).push(...drawings);
  return {page:out,ids:nodes.map(n=>n.id),drawingIds:drawings.map(d=>d.id)};
+};
+Core.ensureBlockNumbers=function(page){
+ const valid=number=>Number.isSafeInteger(number)&&number>0;
+ const used=new Set(),pending=[];
+ let next=valid(page.nextBlockNumber)?page.nextBlockNumber:1;
+ for(const node of page.nodes){
+  if(node.junction||node.importPoint){delete node.blockNumber;continue;}
+  const number=node.blockNumber;
+  if(!valid(number)||used.has(number)){pending.push(node);continue;}
+  used.add(number);
+  next=Math.max(next,number+1);
+ }
+ if(!Number.isSafeInteger(next+pending.length))next=1;
+ for(const node of pending){
+  while(used.has(next))next++;
+  node.blockNumber=next++;
+ }
+ page.nextBlockNumber=next;
 };
 Core.duplicateSelection=(pg,selection)=>Core.insertSelection(pg,Core.captureSelection(pg,selection));
 /* Routes belonging to a non-crossing symmetry constraint share a routing

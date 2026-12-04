@@ -21,6 +21,31 @@ await hit('c');check('Another branch retains whole-comb selection',await combSel
 await p.locator('.edge-hit[data-edge=a]').dispatchEvent('contextmenu',{button:2,clientX:500,clientY:500});check('Comb member context menu offers comb operations',await combSelected()&&await p.locator('[data-context=dissolve-bus]').count()===1&&await p.locator('[data-context=route-add]').count()===0);await p.locator('#canvas-context').evaluate(el=>el.remove());
 await hit('other',true);check('Shift-selection preserves the comb plus a separate connection',await p.evaluate(()=>{const s=Studio.state;return s.selectedBuses.has('comb')&&s.selectedEdges.size===1&&s.selectedEdges.has('other')}));await hit('c',true);check('Shift-click removes the entire comb from the mixed selection',await p.evaluate(()=>{const s=Studio.state;return !s.selectedBus&&!s.selectedBuses.size&&s.selectedEdges.has('other')}));
 await reset();await p.evaluate(()=>Studio.state.readOnly=true);await hit('b');check('Reader mode selects a comb member as the whole comb',await combSelected());check('Reader mode exposes no comb editing fields or handles',await p.locator('#bus-auto-align').count()===0&&await p.locator('[data-bus-handle=comb]').count()===0);const edgesBefore=await p.evaluate(()=>Studio.state.project.pages[0].edges.length);await p.keyboard.press('Delete');check('Reader selection cannot delete the comb or its members',await p.evaluate(()=>Studio.state.project.pages[0].edges.length)===edgesBefore);
+await reset();await p.evaluate(()=>{
+ const pg=Studio.state.project.pages[0];
+ Object.assign(pg.buses[0],{mode:'out',hub:'vk',port:'right',offset:70});
+ delete pg.edges.find(edge=>edge.id==='b').bus;
+ Studio.render();
+});await hit('a');
+const commonHandle=p.locator('[data-bus-handle=comb]');
+const combGeometry=()=>p.evaluate(()=>({
+ offset:Studio.state.project.pages[0].buses[0].offset,axis:Studio.state.bundle.buses[0].axis,history:Studio.state.history.length
+}));
+const originalComb=await combGeometry();
+const pullHandle=async()=>{
+ const box=await commonHandle.boundingBox(),x=box.x+box.width/2,y=box.y+box.height/2;
+ await p.mouse.move(x,y);await p.mouse.down();await p.mouse.move(x+24,y,{steps:5});await p.evaluate(()=>new Promise(requestAnimationFrame));
+};
+await pullHandle();
+const previewComb=await combGeometry();
+check('Dragging a comb with a shared port previews its spine without changing the saved offset',
+ previewComb.axis>originalComb.axis+20&&previewComb.offset===originalComb.offset&&previewComb.history===0);
+await p.keyboard.press('Escape');await p.mouse.up();
+check('Escape restores the shared-port comb exactly',JSON.stringify(await combGeometry())===JSON.stringify(originalComb));
+await pullHandle();await p.mouse.up();
+const committedComb=await combGeometry();
+check('Releasing the comb handle records one change to its offset',
+ Math.abs(committedComb.offset-100)<1&&committedComb.history===1);
 await reset();await p.evaluate(()=>{const s=Studio.state,pg=s.project.pages[0];pg.layoutOptions.autoSpace=true;s.selected=new Set(['drawings']);Studio.render()});const independent=await p.evaluate(()=>{const s=Studio.state,n=s.display.nodes.find(n=>n.id==='volume-output');return [n.x,n.y]});await p.evaluate(()=>Studio.nudge('ArrowDown',20));check('Nudging the drawing-list branch preserves the independent volumes output',await p.evaluate(([x,y])=>{const n=Studio.state.display.nodes.find(n=>n.id==='volume-output');return n.x===x&&n.y===y},independent));
 const center=await p.evaluate(()=>{const s=Studio.state,n=s.display.nodes.find(n=>n.id==='draw-output'),r=document.querySelector('#stage').getBoundingClientRect();return {x:r.x+s.view.x+(n.x+n.w/2)*s.view.z,y:r.y+s.view.y+(n.y+n.h/2)*s.view.z}});await p.mouse.move(center.x,center.y);await p.mouse.down();await p.mouse.move(center.x+25,center.y+20,{steps:6});await p.mouse.up();check('Pointer drag with compaction off preserves the independent condition block',await p.evaluate(([x,y])=>{const n=Studio.state.display.nodes.find(n=>n.id==='volume-output');return n.x===x&&n.y===y&&!Studio.state.compact},independent));
 await p.evaluate(async()=>{const d=Studio.document;d.path='D:/Документы/Проект/Очень длинная папка/Opened.html';await Studio.save();await Studio.home()});check('Recent document exposes its known path in a wrapping line',await p.locator('.recent-info').first().innerText().then(t=>t.includes('Путь: D:/Документы/Проект/Очень длинная папка/Opened.html'))&&await p.locator('.recent-path').first().evaluate(el=>getComputedStyle(el).whiteSpace)==='normal');await p.screenshot({path:path.join(B,'qa/v076-home.png')});

@@ -40,7 +40,16 @@ function samplePDF(){
   check('First native save serializes a nested source from the selected HTML location',read(target).materials[0].path==='materials/diagram.png'&&await p.evaluate(()=>Studio.state.project.materials[0].path==='materials/diagram.png'&&!Studio.state.fileDirty));
   await app.evaluate((_,file)=>global.reviewTarget=file,saveAs);await p.evaluate(()=>Studio.saveDocument(true));
   check('Native Save As rebases the nested source in the file and active document',read(saveAs).materials[0].path==='../materials/diagram.png'&&await p.evaluate(()=>Studio.state.project.materials[0].path==='../materials/diagram.png'));
-  await app.evaluate((_,file)=>{const fs=process.getBuiltinModule('fs');global.reviewWriteFile=fs.promises.writeFile;global.reviewPause=true;global.reviewWriting=false;fs.promises.writeFile=async function(target,...args){if(global.reviewPause&&String(target).startsWith(file+'.studio-')){global.reviewWriting=true;await new Promise(resolve=>global.reviewRelease=resolve)}return global.reviewWriteFile.call(this,target,...args)};},saveAs);
+  await app.evaluate((_,file)=>{
+   const fs=process.getBuiltinModule('fs'),path=process.getBuiltinModule('path'),directory=path.dirname(file);
+   global.reviewWriteFile=fs.promises.writeFile;global.reviewPause=true;global.reviewWriting=false;
+   fs.promises.writeFile=async function(target,...args){
+    if(global.reviewPause&&path.dirname(String(target))===directory&&path.basename(String(target)).startsWith('.pipeline-studio-')){
+     global.reviewWriting=true;await new Promise(resolve=>global.reviewRelease=resolve);
+    }
+    return global.reviewWriteFile.call(this,target,...args);
+   };
+  },saveAs);
   await p.evaluate(()=>{Studio.change(()=>Studio.state.project.title='Snapshot written to HTML');window.reviewSaving=Studio.saveDocument()});
   const deadline=Date.now()+15000;while(!await app.evaluate(()=>global.reviewWriting)){if(Date.now()>deadline)throw Error('Native write did not start');await new Promise(r=>setTimeout(r,25));}
   await p.evaluate(()=>Studio.change(()=>Studio.state.project.title='Edited during native write'));
@@ -112,6 +121,20 @@ function samplePDF(){
   await p.locator('.modal [data-close]').click();
   check('Closing the retried preview returns to the filtered materials',await p.locator('#registry-search').inputValue()==='Изображение');
   await p.locator('.modal [data-close]').click();
+  const editableCopy=path.join(path.dirname(companionDoc),'Редактируемая копия.html');
+  await app.evaluate(({dialog},file)=>{dialog.showSaveDialog=async()=>({canceled:false,filePath:file});},editableCopy);
+  await p.locator('#top-actions [data-action=menu]').click();
+  await p.locator('.document-command[data-action=save-editable-html]').click();
+  await p.waitForFunction(file=>Studio.document.nativePath===file&&!Studio.state.fileDirty,editableCopy);
+  const isEditable=file=>/<meta name="pipeline-studio-mode" content="editable">/.test(fs.readFileSync(file,'utf8').split('</head>',1)[0]);
+  check('The native Save As command writes an editable HTML copy and keeps its relative source',
+   isEditable(editableCopy)&&read(editableCopy).materials[0].path==='../Ресурсы/Изображение.png');
+  await app.evaluate(({dialog},file)=>{dialog.showOpenDialog=async()=>({canceled:false,filePaths:[file]});},editableCopy);
+  await p.evaluate(()=>Studio.closeProject());await p.locator('#home-open').click();await p.waitForSelector('#stage');
+  await p.evaluate(()=>Studio.change(()=>{Studio.state.project.title='Edited after native reopen';}));
+  await p.keyboard.press('Control+s');await p.waitForFunction(()=>!Studio.state.fileDirty);
+  check('Native Ctrl+S preserves standalone editing after reopening from disk',
+   isEditable(editableCopy)&&read(editableCopy).title==='Edited after native reopen');
   check('Packaged review scenarios produce no JavaScript errors',errors.length===0);
  }finally{
   await app.evaluate(()=>{if(global.reviewRelease)global.reviewRelease();if(global.reviewReleaseStat)global.reviewReleaseStat();if(global.reviewOriginalStat)process.getBuiltinModule('fs').promises.stat=global.reviewOriginalStat;if(global.reviewWriteFile)process.getBuiltinModule('fs').promises.writeFile=global.reviewWriteFile}).catch(()=>{});

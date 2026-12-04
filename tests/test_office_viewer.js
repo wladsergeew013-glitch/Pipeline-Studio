@@ -8,6 +8,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { test } = require('node:test');
 const { createOfficeViewer } = require('../desktop/office-viewer.cjs');
+const { createOfficePreview } = require('../desktop/office-preview.cjs');
 
 test('Office viewer selection persists and launches only the configured programs for Office files', async context => {
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-office-'));
@@ -56,4 +57,34 @@ test('Office viewer selection persists and launches only the configured programs
   await assert.rejects(restarted.open(original), /LibreOffice не найден/);
   restarted.set('system');
   assert.equal(createOfficeViewer(options).get().selected, 'system');
+});
+
+test('A packaged Linux preview stages its launcher from a Unicode runtime path', { skip: process.platform !== 'linux' }, async context => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-converter-test-'));
+  const root = path.join(tmp, 'Съёмный диск # 1');
+  const program = path.join(root, 'program'), presets = path.join(root, 'presets');
+  fs.mkdirSync(program, { recursive: true });
+  fs.mkdirSync(presets);
+  fs.writeFileSync(path.join(presets, 'template'), 'profile template');
+  fs.writeFileSync(path.join(program, 'library.so'), 'bundled runtime');
+  const launcher = path.join(program, 'soffice'), source = path.join(tmp, 'Требования.docx');
+  fs.writeFileSync(source, 'original');
+  fs.writeFileSync(launcher, `#!/bin/sh
+set -eu
+program_dir=$(dirname "$0")
+case "$program_dir" in *'#'*) exit 12;; esac
+test ! -L "$program_dir/../presets"
+test -f "$program_dir/../presets/template"
+test -L "$program_dir/library.so"
+while [ "$1" != '--outdir' ]; do shift; done
+printf '%%PDF-1.4\\n' > "$2/document.pdf"
+`, { mode: 0o700 });
+  const preview = createOfficePreview([launcher], { bundled: [launcher] });
+  context.after(() => { preview.close(); fs.rmSync(tmp, { recursive: true, force: true }); });
+  const first = await preview.open(source), file = new URL(first.fileURL);
+  assert.match(fs.readFileSync(file, 'utf8'), /^%PDF-/);
+  assert.equal((await preview.open(source)).fileURL, first.fileURL);
+  assert.equal(fs.readFileSync(source, 'utf8'), 'original');
+  preview.close();
+  assert(!fs.existsSync(file));
 });

@@ -7,7 +7,7 @@ const edge=(id,source,target,extra={})=>({id,source,target,sourcePort:'right',ta
 const page=(nodes,edges=[],extra={})=>({id:'p',title:'Page',collapseMode:'nodes',nodes,edges,buses:[],groups:[],drawings:[],layoutOptions:{autoSpace:false,busSymmetry:false},...extra});
 const project=(title='Draft')=>({format:'pipeline-studio',schemaVersion:6,id:'doc',title,revision:0,materials:[],pages:[page([node('a')])]});
 function app(){
- const context=vm.createContext({Core:C,URL,Blob,console,EMOJI:{},Map,Set,Date,Promise,location:{protocol:'file:',hostname:'',href:'file:///D:/Recipient/Project/Process.html',pathname:'/D:/Recipient/Project/Process.html'},document:{addEventListener(){},querySelector(){return null}},window:{addEventListener(){}},setTimeout:()=>0,clearTimeout(){}});
+ const context=vm.createContext({Core:C,URL,Blob,TextEncoder,console,EMOJI:{},Map,Set,Date,Promise,location:{protocol:'file:',hostname:'',href:'file:///D:/Recipient/Project/Process.html',pathname:'/D:/Recipient/Project/Process.html'},document:{addEventListener(){},querySelector(){return null}},window:{addEventListener(){}},setTimeout:()=>0,clearTimeout(){}});
  vm.runInContext(source,context);
  vm.runInContext("renderShell=render=fit=updateStatus=toast=closeFilePopover=closeNodeStatus=finishEdgeLabel=closeModal=()=>{};normalize=x=>x;hydrateAssets=async()=>{};buildDocumentHTML=async p=>JSON.stringify(p);",context);
  return {context,run:s=>vm.runInContext(s,context)};

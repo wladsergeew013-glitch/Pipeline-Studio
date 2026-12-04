@@ -9,6 +9,83 @@ const fixture=()=>({format:'pipeline-studio',schemaVersion:6,id:'reliability',ti
  try{
   await p.goto(base);await p.waitForSelector('#home-new');
   await p.evaluate(project=>Studio.activateDocument(project,{name:'Safe.html'}),fixture());
+  const sheets=fixture();
+  sheets.pages.push({...sheets.pages[0],id:'second',title:'Second',nodes:[n('other',300,250)],edges:[]});
+  await p.evaluate(async project=>{
+   await Studio.activateDocument(project,{name:'Sheets.html'});
+   Studio.state.view={x:100,y:120,z:1};Studio.render();
+  },sheets);
+  const geometry=()=>p.evaluate(()=>Studio.state.project.pages.map(pg=>pg.nodes.map(({id,x,y})=>[id,x,y])));
+  const original=await geometry();
+  const dragBlock=async()=>{
+   const box=await p.locator('#nodes [data-node=a] .node-body').boundingBox();
+   const x=box.x+box.width/2,y=box.y+box.height/2;
+   await p.mouse.move(x,y);await p.mouse.down();await p.mouse.move(x+18,y+42,{steps:5});
+   await p.evaluate(()=>new Promise(requestAnimationFrame));
+   return {x,y};
+  };
+  await dragBlock();
+  const preview=await p.evaluate(async()=>{
+   const state=Studio.state,saved=await Studio.portableProject();
+   return {shown:state.display.nodes.find(n=>n.id==='a').y,saved:saved.pages[0].nodes[0].y,history:state.history.length};
+  });
+  check('Ordinary dragging previews movement without modifying export or history',preview.shown===142&&preview.saved===100&&preview.history===0);
+  await p.keyboard.press('Escape');await p.mouse.up();
+  check('Escape rolls back an ordinary block drag without marking the file dirty',
+   JSON.stringify(await geometry())===JSON.stringify(original)&&await p.evaluate(()=>!Studio.state.fileDirty&&Studio.state.display.nodes[0].y===100));
+  const point=await dragBlock();
+  await p.locator('[data-footer-page="1"]').evaluate(button=>button.click());
+  await p.mouse.move(point.x+55,point.y+80,{steps:5});await p.mouse.up();
+  check('Switching sheets mid-drag preserves both sheets and leaves no undo entry',
+   JSON.stringify(await geometry())===JSON.stringify(original)&&await p.evaluate(()=>Studio.state.pageIndex===1&&!Studio.state.fileDirty&&!Studio.state.history.length));
+  await p.evaluate(()=>{
+   window.originalImageDecode=HTMLImageElement.prototype.decode;
+   HTMLImageElement.prototype.decode=()=>new Promise(resolve=>{window.finishImageDecode=resolve;});
+  });
+  try{
+   const choosing=p.waitForEvent('filechooser');
+   await p.locator('[data-tool=image]').click();
+   await (await choosing).setFiles({
+    name:'local.png',mimeType:'image/png',
+    buffer:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j02AAAAAASUVORK5CYII=','base64')
+   });
+   await p.waitForFunction(()=>typeof window.finishImageDecode==='function');
+   await p.locator('[data-footer-page="0"]').click();
+   await p.evaluate(()=>{window.finishImageDecode();return new Promise(requestAnimationFrame);});
+   check('A late image decode cannot arm image placement on the newly selected sheet',
+    await p.evaluate(()=>Studio.state.pageIndex===0&&!Studio.state.placement&&!Studio.state.project.materials.length));
+  }finally{
+   await p.evaluate(()=>{HTMLImageElement.prototype.decode=window.originalImageDecode;delete window.finishImageDecode;delete window.originalImageDecode;});
+  }
+  await p.evaluate(project=>Studio.activateDocument(project,{name:'Safe.html'}),fixture());
+  await p.locator('#tools [data-tool=rect]').click();
+  await p.mouse.move(260,440);await p.mouse.down();await p.mouse.move(390,510,{steps:5});
+  await p.locator('#ink .draft-ink').waitFor();
+  await p.keyboard.press('Escape');await p.mouse.up();
+  check('Escape removes an in-progress rectangle without creating a drawing',
+   await p.locator('#ink .draft-ink').count()===0&&await p.evaluate(()=>!Studio.state.project.pages[0].drawings.length&&!Studio.state.fileDirty));
+  const successor={...fixture(),id:'successor',title:'Successor'};
+  const closeRace=await p.evaluate(async next=>{
+   const state=Studio.state,fetchBefore=window.fetch;
+   let release,started;
+   const waiting=new Promise(resolve=>{started=resolve;}),gate=new Promise(resolve=>{release=resolve;});
+   window.fetch=async (input,settings)=>{
+    if(input==='/api/project'&&settings?.method==='PUT'){
+     started();await gate;
+     return new Response(JSON.stringify({revision:1,materialVersions:{}}),{status:200,headers:{'Content-Type':'application/json'}});
+    }
+    return fetchBefore(input,settings);
+   };
+   try{
+    state.server=true;Studio.change(()=>{state.project.title='Edited before switching';});
+    const close=Studio.closeProject();await waiting;
+    const open=Studio.activateDocument(next,{name:'Successor.html'});release();
+    await Promise.all([close,open]);
+    return !state.home&&state.project.id===next.id;
+   }finally{release();window.fetch=fetchBefore;}
+  },successor);
+  check('A late close cannot dismiss the document opened while the previous draft was saving',closeRace);
+  await p.evaluate(project=>Studio.activateDocument(project,{name:'Safe.html'}),fixture());
   const malicious='13"><img src=x onerror="window.injected=1">';
   for(const kind of ['cell','bus','drawing','version','wrap']){
    const project=fixture(),pg=project.pages[0];

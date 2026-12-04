@@ -41,7 +41,7 @@ if(!app.requestSingleInstanceLock()){app.quit()}else{
    if(error)throw Error(error);
   }});
   const bundledConverters=app.isPackaged?platform.bundledOfficeConverters(process.resourcesPath):[];
-  const officePreview=createOfficePreview([...bundledConverters,...(platform.officeConverters||platform.officePrograms.libreoffice)]);
+  const officePreview=createOfficePreview([...bundledConverters,...(platform.officeConverters||platform.officePrograms.libreoffice)],{bundled:bundledConverters});
   app.once('will-quit',()=>officePreview.close());
   bridge=new FileBridge({root,state:path.join(profile,'file-access.json'),picker:async(route,data)=>{
    const directory=data.documentPath?path.dirname(data.documentPath):app.getPath('documents');

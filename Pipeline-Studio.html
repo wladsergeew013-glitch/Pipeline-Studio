@@ -720,6 +720,11 @@ button.close-button .ui-icon{width:24px;height:24px;stroke-width:2}
 .element-identity .row{flex-wrap:nowrap;gap:5px}
 .element-identity code{flex:1;min-width:0;padding:5px 7px;border-radius:4px;background:var(--soft);font:11px ui-monospace,monospace;user-select:text}
 .element-identity button{width:28px;min-height:28px;flex:none;padding:4px}
+.node-block-number{
+ position:absolute;right:calc(100% + 4px);top:4px;z-index:11;pointer-events:none;
+ padding:1px 4px;border:1px solid var(--line);border-radius:4px;background:var(--soft);color:var(--ink);
+ font-size:11px;font-weight:600;line-height:14px;font-variant-numeric:tabular-nums;white-space:nowrap;
+}
 
 .node.styled-border:not(.custom-block-shape):not(.decision):not(.comment):not(.label-node),.styled-border .label-caption{border:var(--border-width) var(--border-kind) var(--border-color)!important}
 .styled-border>:is(.block-outline,.diamond-shape,.comment-shape)>*{stroke:var(--border-color)!important;stroke-width:var(--border-width)!important;stroke-dasharray:var(--border-dash);stroke-linecap:var(--border-cap);vector-effect:non-scaling-stroke}
@@ -2308,6 +2313,7 @@ Core.insertSelection=function(pg,fragment,{dx=38,dy=38}={}){
  const remap=refs=>(refs||[]).filter(id=>ids.has(id)).map(id=>ids.get(id));
  for(const n of nodes){
   const old=n.id;n.id=ids.get(old);
+  delete n.blockNumber;
   if(Array.isArray(n.relativeExcluded))n.relativeExcluded=remap(n.relativeExcluded);
   if(n.type==='label')n.labelMembers=remap(n.labelMembers);
   n.anchorId=ids.get(n.anchorId)||null;
@@ -2339,6 +2345,24 @@ Core.insertSelection=function(pg,fragment,{dx=38,dy=38}={}){
  }
  if(drawings.length)(out.drawings||=[]).push(...drawings);
  return {page:out,ids:nodes.map(n=>n.id),drawingIds:drawings.map(d=>d.id)};
+};
+Core.ensureBlockNumbers=function(page){
+ const valid=number=>Number.isSafeInteger(number)&&number>0;
+ const used=new Set(),pending=[];
+ let next=valid(page.nextBlockNumber)?page.nextBlockNumber:1;
+ for(const node of page.nodes){
+  if(node.junction||node.importPoint){delete node.blockNumber;continue;}
+  const number=node.blockNumber;
+  if(!valid(number)||used.has(number)){pending.push(node);continue;}
+  used.add(number);
+  next=Math.max(next,number+1);
+ }
+ if(!Number.isSafeInteger(next+pending.length))next=1;
+ for(const node of pending){
+  while(used.has(next))next++;
+  node.blockNumber=next++;
+ }
+ page.nextBlockNumber=next;
 };
 Core.duplicateSelection=(pg,selection)=>Core.insertSelection(pg,Core.captureSelection(pg,selection));
 /* Routes belonging to a non-crossing symmetry constraint share a routing
@@ -3737,7 +3761,7 @@ const softwareIcons = {
 const C=Core,$=(q,r=document)=>r.querySelector(q),$$=(q,r=document)=>[...r.querySelectorAll(q)];
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const STATE={project:null,pageIndex:0,selected:new Set(),selectedEdge:null,selectedDrawing:null,collapsed:{},folded:new Set(),compact:true,readOnly:false,server:false,role:'editor',tool:'select',view:{x:20,y:20,z:.8},display:null,history:[],redo:[],saving:false,dirty:false,editVersion:0,search:'',drawColor:'#606bea',drawWidth:3,pub:null,drag:null};
-const S=STATE;S.visibility={status:true,lock:true,relative:true,protection:true,icons:true,sources:true};S.dialogSizes={};
+const S=STATE;S.visibility={status:true,lock:true,relative:true,protection:true,icons:true,sources:true,blockNumbers:true};S.dialogSizes={};
 const volatileStore=new Map();
 let DB=null,saveTimer=null,toastTimer=null,lastFocus=null,liveAssets=new Map(),sessionViewers=[],currentModal=null;
 const symbols={select:'↖',pan:'✥',block:'▭',decision:'◇',text:'T',table:'▦',image:'▧',emoji:'☺',pen:'✎',line:'╱',arrow:'↗',rect:'□',ellipse:'○',undo:'↶',redo:'↷',link:'↗',video:'▶',pdf:'▤',document:'▤',page:'⇢',audio:'♫',close:'×',more:'···',fit:'⛶'};
@@ -3758,7 +3782,7 @@ function dataBlob(url){const [meta,s]=url.split(',');const str=atob(s),buf=new U
 function legacyCheckpoint(){if(S.readOnly)return;S.history.push(C.clone(S.project));if(S.history.length>50)S.history.shift();S.redo=[];}
 function change(fn){
  if(S.readOnly)return;const before=historySnapshot(),view=S.project.viewState,hasView=Object.hasOwn(S.project,'viewState'),selection={pageIndex:S.pageIndex,selected:new Set(S.selected),selectedEdges:new Set(S.selectedEdges),selectedDrawings:new Set(S.selectedDrawings||[]),selectedBuses:new Set(S.selectedBuses||[]),selectedEdge:S.selectedEdge,selectedBus:S.selectedBus,selectedDrawing:S.selectedDrawing};
- try{fn();C.validatePresentation(S.project);for(const pg of before.pages){const next=S.project.pages.find(p=>p.id===pg.id);if(next)C.assertProtectedMembership(pg,next);}}
+ try{fn();C.validatePresentation(S.project);for(const pg of before.pages){const next=S.project.pages.find(p=>p.id===pg.id);if(next)C.assertProtectedMembership(pg,next);}for(const pg of S.project.pages)C.ensureBlockNumbers(pg);}
  catch(err){S.project=before;if(hasView)S.project.viewState=view;else delete S.project.viewState;Object.assign(S,selection);render();throw err;}
  S.history.push(before);if(S.history.length>80)S.history.shift();S.redo=[];changed();render();
 }
@@ -3985,14 +4009,29 @@ function legacyOnPointerDown(e){
  }
  if(e.button!==0)return;
  const routeHandle=target.closest('[data-route-index]');
- if(routeHandle&&!S.readOnly){e.preventDefault();const edge=page().edges.find(x=>x.id===routeHandle.dataset.routeEdge),i=Number(routeHandle.dataset.routeIndex);if(!edge?.waypoints?.[i]||edge.editLocked)return;const source=S.display.nodes.find(x=>x.id===edge.source),shown=S.display.edges.find(x=>x.id===edge.id),original=C.clone(shown),initial={...S.display,edges:S.display.edges.map(C.clone)},issues=new Set(C.geometryConflicts(initial,true)),origin=C.endpoint(source,edge.sourcePort,'right');let moved=false,limited=false;
-  startDrag(e,ev=>{const pt=worldPoint(ev),candidate=C.clone(original);candidate.waypoints[i]={dx:pt.x-origin.x,dy:pt.y-origin.y};limited=!C.routeEditAllowed(initial,edge.id,candidate,issues);if(limited)return;if(!moved){checkpoint();moved=true;}copyRoute(edge,candidate);copyRoute(shown,candidate);renderEdges();},()=>{if(moved){changed();renderInspector();}if(limited)toast('Точка остановлена у блока или другой связи.');});return;
+ if(routeHandle&&!S.readOnly){
+  e.preventDefault();
+  const edge=page().edges.find(x=>x.id===routeHandle.dataset.routeEdge),i=Number(routeHandle.dataset.routeIndex);
+  if(!edge?.waypoints?.[i]||edge.editLocked)return;
+  const source=S.display.nodes.find(x=>x.id===edge.source),shown=S.display.edges.find(x=>x.id===edge.id);
+  if(!source||!shown)return;
+  const origin=C.endpoint(source,edge.sourcePort,'right');
+  dragConnectionRoute(e,edge,event=>{
+   const point=worldPoint(event),candidate=C.clone(shown);
+   candidate.waypoints[i]={dx:point.x-origin.x,dy:point.y-origin.y};
+   return candidate;
+  },'Точка остановлена у блока или другой связи.');
+  return;
  }
  const handle=target.closest('[data-port]');
  if(handle&&!S.readOnly){e.preventDefault();const owner=handle.dataset.owner,pid=handle.dataset.port;const d=S.display.nodes.find(n=>n.id===owner);const p=C.endpoint(d,pid,'right');startDrag(e,ev=>{const q=worldPoint(ev);$('#draft-stroke').setAttribute('d',`M${p.x},${p.y}L${q.x},${q.y}`);},ev=>{const t=document.elementFromPoint(ev.clientX,ev.clientY)?.closest('[data-port]');$('#draft-stroke').setAttribute('d','');if(t&&(t.dataset.owner!==owner||t.dataset.port!==pid))change(()=>page().edges.push({id:C.uid('edge'),source:owner,target:t.dataset.owner,sourcePort:pid,targetPort:t.dataset.port,label:'',arrow:true,dashed:false}));});return;}
  if(['pen','line','arrow','rect','ellipse'].includes(S.tool)&&!S.readOnly){
   e.preventDefault();const st={id:C.uid('stroke'),type:S.tool,points:[wp],color:S.drawColor,width:S.drawWidth,anchor:null};const anchor=S.anchorDrawing&&selected()?S.display.nodes.find(n=>n.id===selected().id):null;
-  startDrag(e,ev=>{const q=worldPoint(ev);if(st.type==='pen'){const prev=st.points.at(-1);if(Math.hypot(q.x-prev.x,q.y-prev.y)>1.5/S.view.z)st.points.push(q);}else st.points=[wp,q];$('#ink').querySelector('.draft-ink')?.remove();$('#ink').insertAdjacentHTML('beforeend',strokeHTML(st).replace('data-drawing=', 'class="draft-ink" data-drawing='));},()=>{if(st.points.length<2){renderInk();return;}if(anchor){st.anchor=anchor.id;st.points=st.points.map(p=>({x:p.x-anchor.x,y:p.y-anchor.y}));}change(()=>{page().drawings.push(st);S.selectedDrawing=st.id;S.selected.clear();if(isClosedDrawing(st)){S.tool='select';$('#stage').style.cursor='default';}});});return;
+  startDrag(e,ev=>{const q=worldPoint(ev);if(st.type==='pen'){const prev=st.points.at(-1);if(Math.hypot(q.x-prev.x,q.y-prev.y)>1.5/S.view.z)st.points.push(q);}else st.points=[wp,q];$('#ink').querySelector('.draft-ink')?.remove();$('#ink').insertAdjacentHTML('beforeend',strokeHTML(st).replace('data-drawing=', 'class="draft-ink" data-drawing='));},event=>{
+   if(event.type!=='pointerup'||st.points.length<2){$('#ink .draft-ink')?.remove();renderInk();return;}
+   if(anchor){st.anchor=anchor.id;st.points=st.points.map(p=>({x:p.x-anchor.x,y:p.y-anchor.y}));}
+   change(()=>{page().drawings.push(st);S.selectedDrawing=st.id;S.selected.clear();if(isClosedDrawing(st)){S.tool='select';$('#stage').style.cursor='default';}});
+  });return;
  }
  if(['block','decision','text','table'].includes(S.tool)&&!S.readOnly){addNode(S.tool,wp);return;}
  const resize=target.closest('[data-resize]');if(resize&&!S.readOnly){const n=page().nodes.find(n=>n.id===resize.dataset.resize);const orig={w:n.w,h:n.h};checkpoint();startDrag(e,ev=>{const p=worldPoint(ev);n.w=Math.max(40,orig.w+p.x-wp.x);n.h=Math.max(25,orig.h+p.y-wp.y);const el=$(`[data-node="${CSS.escape(n.id)}"]`);el.style.width=n.w+'px';el.style.height=n.h+'px';const dn=S.display.nodes.find(x=>x.id===n.id);dn.w=n.w;dn.h=n.h;renderEdges();},()=>{changed();render();});return;}
@@ -4014,7 +4053,10 @@ function legacyOnPointerDown(e){
  S.selected.clear();S.selectedEdge=null;S.selectedDrawing=null;S.selectedDrawings?.clear();S.selectedBuses?.clear();renderInspector();$$('.selected').forEach(n=>n.classList.remove('selected'));
  const v={...S.view};startDrag(e,ev=>{S.view.x=v.x+ev.clientX-e.clientX;S.view.y=v.y+ev.clientY-e.clientY;transform();});
 }
+let abortStageDrag=null;
 function startDrag(initial,move,end){
+ const stage=initial.target?.closest?.('#stage');
+ if(stage)abortStageDrag?.();
  let raf=null,last=null;
  const mm=e=>{
   if(e.pointerId!==initial.pointerId)return;
@@ -4024,10 +4066,18 @@ function startDrag(initial,move,end){
  const stop=()=>{
   document.removeEventListener('pointermove',mm);document.removeEventListener('pointerup',up);document.removeEventListener('pointercancel',up);
   if(raf)cancelAnimationFrame(raf);
+  if(abortStageDrag===abort)abortStageDrag=null;
  };
- const up=e=>{if(e.pointerId!==initial.pointerId)return;stop();if(raf&&last)move(last);end?.(e);};
+ const abort=()=>{stop();end?.(new PointerEvent('pointercancel',{pointerId:initial.pointerId}));};
+ const up=e=>{if(e.pointerId!==initial.pointerId)return;stop();if(e.type==='pointerup'&&raf&&last)move(last);end?.(e);};
  document.addEventListener('pointermove',mm);document.addEventListener('pointerup',up);document.addEventListener('pointercancel',up);
+ if(stage)abortStageDrag=abort;
  return stop;
+}
+function cancelCanvasGesture(){
+ const cancel=abortStageDrag||cancelSourceBadgeDrag||cancelNodeControlDrag;
+ if(!cancel)return false;
+ cancel();S.justDragged=false;return true;
 }
 function legacyOnDoubleClick(e){
  if(S.readOnly)return;const handle=e.target.closest('[data-route-index]');if(handle){if(e.shiftKey){const edge=page().edges.find(x=>x.id===handle.dataset.routeEdge);change(()=>edge.waypoints.splice(Number(handle.dataset.routeIndex),1));}return;}
@@ -4045,10 +4095,25 @@ function legacyOnKey(e){
  if(e.key==='Delete'||e.key==='Backspace'){e.preventDefault();action('delete');return;}
  const tools={v:'select',h:'pan',b:'block',t:'text',p:'pen'};if(tools[e.key.toLowerCase()])setTool(tools[e.key.toLowerCase()]);
 }
-async function onDrop(e){e.preventDefault();if(S.readOnly)return;const fs=[...e.dataTransfer.files];if(!fs.length)return;try{const pt=worldPoint(e);if(fs.every(f=>f.type.startsWith('image/')))await insertImages(fs,pt);else{const n=selected();for(const file of fs){const m=await uploadFile(file);if(n)change(()=>{if(!n.materials.includes(m.id))n.materials.push(m.id);});}render();toast(n?'Файлы прикреплены к выбранному блоку':'Файлы добавлены в реестр материалов');}}catch(err){toast(err.message,8000);}}
+async function onDrop(e){
+ e.preventDefault();if(S.readOnly)return;
+ const files=[...e.dataTransfer.files];if(!files.length)return;
+ const ctx=operationContext(),node=selected(),target=page();
+ try{
+  if(files.every(file=>file.type.startsWith('image/')))return await insertImages(files,worldPoint(e));
+  for(const file of files){
+   requireContext(ctx);
+   const material=await uploadFile(file);
+   requireContext(ctx);
+   if(node&&target.nodes.includes(node)&&!node.editLocked)change(()=>{node.materials=[...new Set([...node.materials,material.id])];});
+  }
+  render();toast(node&&target.nodes.includes(node)&&!node.editLocked?'Файлы прикреплены к выбранному блоку':'Файлы добавлены в реестр материалов');
+ }catch(err){if(err.name!=='AbortError')toast(err.message,8000);}
+}
 let dialogViewportBound=false;
 function modal(title,content,footer='',small=false,resizeKey=null,previousResizeKey=null){
  if(moveCommand)cancelMoveCommand();
+ cancelCanvasGesture();
  lastFocus=document.activeElement;$('#modal-root').innerHTML=`<div class="modal-overlay"><section class="modal ${small?'small':''}" role="dialog" aria-modal="true" aria-label="${esc(title)}"><header class="modal-head"><h2>${esc(title)}</h2><div class="spacer"></div><button type="button" data-close class="close-button" aria-label="Закрыть" title="Закрыть">${uiIcon('close')}</button></header><div class="modal-content">${content}</div>${footer?`<footer class="modal-foot">${footer}</footer>`:''}</section></div>`;currentModal={title};const dialog=$('.modal');makeDialogResizable(dialog,resizeKey||JSON.stringify(['dialog',title]),previousResizeKey);
  if(!dialogViewportBound){dialogViewportBound=true;window.addEventListener('resize',()=>{const active=$('.modal.modal-floating');if(active&&!active.closest('.table-fullscreen')){const box=active.getBoundingClientRect();positionDialog(active,box.left,box.top);}});}
  $('[data-close]').onclick=dismissModal;const focus=$('input,textarea,button,select',$('.modal'));focus?.focus();$('.modal').addEventListener('keydown',e=>{if(e.key==='Escape'&&!S.eventsBound){e.preventDefault();dismissModal();return;}if(e.key==='Tab'){const elements=$$('button,input,textarea,select,a[href],[contenteditable=true],[tabindex="0"]',$('.modal')).filter(x=>!x.disabled&&!x.closest('[inert]')&&x.getClientRects().length);const first=elements[0],last=elements.at(-1);if(e.shiftKey&&document.activeElement===first){last.focus();e.preventDefault();}else if(!e.shiftKey&&document.activeElement===last){first.focus();e.preventDefault();}}});return $('.modal-content');
@@ -4729,7 +4794,7 @@ function legacyBulkRelink(){
 
 /* 0.3: The editor is an application. A document and its referenced files are separate.
    All filesystem access is explicitly granted by the user; imported HTML is parsed, never run. */
-const RELEASE='0.7.57';
+const RELEASE='0.7.60';
 function desktopAvailable(){return typeof window.STUDIO_DESKTOP?.call==='function';}
 function setUIScale(percent){
  const value=Math.min(130,Math.max(80,Number(percent)||100));
@@ -4814,10 +4879,10 @@ function serverSnapshot(doc){
  p.deletedMaterials=(p.deletedMaterials||[]).filter(m=>doc.materialBases.has(m.id)).map(m=>({...m,version:doc.materialBases.get(m.id)}));return p;
 }
 function switchPage(index){
- closeCanvasMenu();
- stopMoveCommand();
- sourceLeaderSelection=null;
  if(!Number.isInteger(index)||!S.project?.pages[index])throw Error('Страница не найдена');
+ closeCanvasMenu();
+ stopMoveCommand();cancelCanvasGesture();stopSourceLeader();
+ sourceLeaderSelection=null;
  commitActiveEditors();resetConnectionCommand();S.drag=null;S.connectionCycle=null;S.selectedSegment=null;stopPlacement();
  S.selected.clear();S.selectedEdges.clear();S.selectedDrawings?.clear();S.selectedBuses?.clear();S.selectedEdge=S.selectedBus=S.selectedDrawing=null;S.search='';S.labelScope=null;S.pageIndex=index;
 }
@@ -4905,6 +4970,8 @@ async function rememberDocument(){
  if(!DOC.key||S.readOnly)return;
  const doc=DOC;
  const rec={key:DOC.key,title:S.project.title,name:DOC.name||'Документ не сохранён',modified:Date.now(),exportedAt:DOC.exportedAt||0,server:!!S.server,path:DOC.path||'',folderName:DOC.folderName||'',fileDirty:!!S.fileDirty,nativePath:DOC.nativePath||'',nativeDigest:DOC.nativeDigest||''};
+ if(doc.editableHTML)rec.editableHTML=true;
+ if(doc.browserURL)rec.browserURL=doc.browserURL;
  if(doc.importDigest&&!doc.exportedAt)rec.importDigest=doc.importDigest;
  recentDocuments=await updateRecents(rec);
  if(doc.handle)try{await dbPut('handle:'+rec.key,doc.handle);}catch{}
@@ -4924,10 +4991,22 @@ async function save(){
 function normalize(p){const was=p?.schemaVersion||1;C.validatePresentation(p);
  for(const pg of p?.pages||[])if(pg.nodes?.some(n=>n.drawioText===true)&&!pg.layoutOptions?.drawioLayout)
   pg.layoutOptions={...pg.layoutOptions,autoSpace:false,drawioLayout:true};
- const out=legacyNormalize(p);out.schemaVersion=was;C.normalizeV6(out);for(const pg of out.pages){if(pg.layoutOptions?.drawioLayout)C.restoreDrawioJunctions?.(pg);for(const n of pg.nodes)if(n.table)C.validateTable(n.table);}return out;}
+ const out=legacyNormalize(p);out.schemaVersion=was;C.normalizeV6(out);
+ const documentNumbering=Object.hasOwn(out,'nextBlockNumber');
+ delete out.nextBlockNumber;
+ for(const pg of out.pages){
+  if(pg.layoutOptions?.drawioLayout)C.restoreDrawioJunctions?.(pg);
+  for(const n of pg.nodes){
+   if(n.table)C.validateTable(n.table);
+   if(documentNumbering&&!Object.hasOwn(pg,'nextBlockNumber'))delete n.blockNumber;
+  }
+  C.ensureBlockNumbers(pg);
+ }
+ return out;
+}
 function collapsed(){if(!S.project)return new Set();const p=page();if(!S.collapsed[p.id])S.collapsed[p.id]=new Set(p.collapseMode==='groups'?p.groups.map(g=>g.id):p.nodes.filter(n=>n.collapsible).map(n=>n.id));return S.collapsed[p.id];}
-async function activateDocument(project,{name='',handle=null,key=null,server=false,readOnly=false,direct=false,path='',nativePath='',nativeDigest='',importDigest='',fileDirty=false,openToken=null}={}){
- const token=openToken??++documentOpenVersion;if(token!==documentOpenVersion)return;let prepared=normalize(C.clone(project));commitActiveEditors();if(S.dirty&&!S.readOnly)await save();if(token!==documentOpenVersion)return;
+async function activateDocument(project,{name='',handle=null,key=null,server=false,readOnly=false,direct=false,path='',nativePath='',nativeDigest='',importDigest='',fileDirty=false,editableHTML=false,browserURL='',openToken=null}={}){
+ const token=openToken??++documentOpenVersion;if(token!==documentOpenVersion)return;let prepared=normalize(C.clone(project));stopMoveCommand();cancelCanvasGesture();stopPlacement();commitActiveEditors();if(S.dirty&&!S.readOnly)await save();if(token!==documentOpenVersion)return;
  if(!key&&!server&&!readOnly){
   const existing=await findRecentFile(nativePath||path,handle,importDigest);
   if(existing){
@@ -4939,22 +5018,22 @@ async function activateDocument(project,{name='',handle=null,key=null,server=fal
   }
   if(token!==documentOpenVersion)return;
  }
- const next={key:key||C.uid('doc'),name,handle,root:null,files:new Map(),sessionFiles:new Map(),urls:new Map(),sourceHandles:new Map(),direct,exportedAt:0,nativePath,nativeDigest,importDigest,serverRevision:server?prepared.revision:undefined,materialBases:new Map(server?prepared.materials.map(m=>[m.id,m.baseVersion??m.version??1]):[])};
+ const next={key:key||C.uid('doc'),name,handle,root:null,files:new Map(),sessionFiles:new Map(),urls:new Map(),sourceHandles:new Map(),direct,editableHTML,browserURL,exportedAt:0,nativePath,nativeDigest,importDigest,serverRevision:server?prepared.revision:undefined,materialBases:new Map(server?prepared.materials.map(m=>[m.id,m.baseVersion??m.version??1]):[])};
  if(key){next.handle=handle||await dbGet('handle:'+key)||null;next.root=await dbGet('root:'+key)||null;const rec=(await dbGet('recent-v3')||[]).find(r=>r.key===key);next.path=rec?.path||'';next.folderName=rec?.folderName||next.root?.name||'';next.nativePath=nativePath||rec?.nativePath||'';next.nativeDigest=nativeDigest||rec?.nativeDigest||'';next.exportedAt=rec?.exportedAt||0;next.importDigest=importDigest||rec?.importDigest||'';}
  if(path)next.path=path;
  if(next.nativePath)next.path=next.nativePath;if(direct&&location.protocol==='file:')next.path=decodeURIComponent(location.pathname).replace(/^\/([A-Za-z]:)/,'$1');
  const rows=Object.fromEntries(Object.entries(prepared.viewState?.collapsedRows||{}).map(([k,v])=>[k,new Set(v)]));let rowControls={};if(readOnly){const pref=await dbGet('reader-rows:'+prepared.id);if(pref){rowControls=pref.controls||{};for(const [k,v] of Object.entries(pref.collapsed||{}))rows[k]=new Set(v);}}
  if(!server)next.sourceHandles=new Map(await dbGet('sources:'+next.key)||[]);
  const assets=new Map(),discard=()=>{for(const u of assets.values())URL.revokeObjectURL(u);};
- try{await hydrateAssets(prepared,server,assets);if(token!==documentOpenVersion)return discard();commitActiveEditors();while(S.dirty&&!S.readOnly){await save();if(token!==documentOpenVersion)return discard();}}catch(e){discard();throw e;}
- closeFilePopover();closeNodeStatus();finishEdgeLabel(false);closeModal();clearTimeout(saveTimer);for(const u of DOC.urls.values())URL.revokeObjectURL(u);for(const u of liveAssets.values())URL.revokeObjectURL(u);DOC=next;liveAssets=assets;diagramClipboard=null;
+ try{await hydrateAssets(prepared,server,assets);if(token!==documentOpenVersion)return discard();stopMoveCommand();cancelCanvasGesture();stopSourceLeader();commitActiveEditors();while(S.dirty&&!S.readOnly){await save();if(token!==documentOpenVersion)return discard();}}catch(e){discard();throw e;}
+ closeFilePopover();closeNodeStatus();stopPlacement();finishEdgeLabel(false);closeModal();clearTimeout(saveTimer);for(const u of DOC.urls.values())URL.revokeObjectURL(u);for(const u of liveAssets.values())URL.revokeObjectURL(u);DOC=next;liveAssets=assets;diagramClipboard=null;
  S.project=prepared;S.connectionBlockChoice='';S.connectionBlockTemplate=null;S.labelScope=null;S.inspectorTab='properties';S.server=server;S.readOnly=readOnly;S.locked=readOnly;S.home=false;S.view={x:60,y:60,z:1};S.pageIndex=Math.max(0,Math.min(prepared.pages.length-1,prepared.viewState?.page||0));
  S.history=[];S.redo=[];S.selected=new Set();S.selectedEdges=new Set();S.selectedEdge=S.selectedBus=S.selectedDrawing=null;S.selectedDrawings?.clear();S.selectedBuses?.clear();resetConnectionCommand();S.materialChecks=new Map();S.popover=null;S.guides=[];S.iconEdit=false;S.placement=null;S.addingBusPair=null;S.search='';S.folded=new Set();S.tableClassViews=new Map();S.collapsed=Object.fromEntries(Object.entries(prepared.viewState?.collapsed||{}).map(([k,v])=>[k,new Set(v)]));S.tool='select';S.quickCell=null;quickEdit=null;S.connectionCycle=null;if(S.propertyPainter)S.propertyPainter.source=null;
  S.collapsedRows=rows;S.rowControls=rowControls;S.compact=prepared.viewState?.compact!==false;S.dirty=false;S.fileDirty=!readOnly&&(fileDirty||!name||(project.schemaVersion||1)<3);renderShell();render();fit();if(!readOnly){S.dirty=true;await save();}return prepared;
 }
 
 async function home(){
- const openToken=++documentOpenVersion;commitActiveEditors();if(S.dirty&&!S.readOnly)await save();clearTimeout(saveTimer);closeFilePopover();closeNodeStatus();finishEdgeLabel(false);closeModal();S.home=true;resetConnectionCommand();
+ const openToken=++documentOpenVersion;stopMoveCommand();cancelCanvasGesture();stopSourceLeader();stopPlacement();commitActiveEditors();if(S.dirty&&!S.readOnly)await save();if(openToken!==documentOpenVersion)return;stopMoveCommand();cancelCanvasGesture();stopPlacement();clearTimeout(saveTimer);closeFilePopover();closeNodeStatus();finishEdgeLabel(false);closeModal();S.home=true;resetConnectionCommand();
  recentDocuments=await updateRecents(null,null,await recentHandleAliases());const legacy=await dbGet('project');
  if(openToken!==documentOpenVersion)return;$('#app').classList.remove('read-only');$('#app').innerHTML=`<header class="home-header"><div class="brand"><span class="logo">⌁</span><strong>Pipeline Studio <span class="version-tag">${RELEASE}</span></strong></div><div class="row"><button id="home-settings" type="button" class="ui-command" title="Настройки интерфейса" aria-label="Настройки интерфейса">${uiIcon('settings')}<span class="command-caption">Интерфейс</span></button>${desktopAvailable()?`<button id="home-office-settings" type="button" class="ui-command" title="Просмотр офисных файлов" aria-label="Просмотр офисных файлов">${uiIcon('preview')}<span class="command-caption">Офисные файлы</span></button>`:''}</div></header><main class="home-main"><section class="home-intro"><div class="caps">ВАШИ ПРОЦЕССЫ. ВАШИ ФАЙЛЫ.</div><h1>С чего начнём?</h1><p>Studio — отдельно. Документы и материалы — в ваших папках.<br>Откройте пайплайн для редактирования или создайте новый.</p><div class="home-actions"><button id="home-new" class="primary"><span>＋</span><strong>Новый документ</strong><small>Чистый холст</small></button><button id="home-open"><span>▱</span><strong>Открыть схему</strong><small>HTML, JSON или draw.io (.drawio, .xml)</small></button></div></section><section class="recent-section"><div class="row spread"><h2>Недавние документы</h2><small>${desktopAvailable()?'Черновики приложения':'Черновики этого браузера'} · не поиск по всему диску</small></div><div class="recent-list">${recentDocuments.map(r=>`<div class="recent-item"><span class="document-mark">▱</span><div class="recent-info"><strong>${esc(r.title)}</strong><small class="recent-path" title="${esc(r.path||r.name)}">${r.path&&r.path!==r.name?'Путь: '+esc(r.path):esc(r.name)+' · полный путь недоступен браузеру'}</small><small>${new Date(r.modified).toLocaleString('ru-RU')}</small></div><button data-recent="${esc(r.key)}">Открыть</button><button class="icon ghost" data-forget="${esc(r.key)}" title="Убрать из недавних, не удаляя файл">×</button></div>`).join('')||'<div class="recent-empty">Здесь появятся документы, которые вы откроете в Studio.<br>HTML-программа больше не содержит вашу рабочую схему.</div>'}</div>${legacy?'<button id="recover-legacy" style="margin-top:16px">Восстановить найденный черновик 0.2</button>':''}${S.serverAvailable?'<button id="home-server" style="margin:16px 0">Открыть серверный черновик</button>':''}</section><section class="home-notes"><div><strong>Редактирование</strong><p>Открыть документ → изменить → сохранить HTML. Автокопия в браузере не заменяет файл на диске.</p></div><div><strong>Просмотр</strong><p>Коллеги открывают HTML документа. Видео и PDF загружаются из папок по ссылкам, а не упаковываются в HTML.</p></div></section></main>`;
  $('#home-new').onclick=()=>inputDialog('Новый документ','Название','Новый процесс',caught(async title=>{const p={format:'pipeline-studio',schemaVersion:3,id:C.uid('project'),title,revision:0,materials:[],pages:[C.createPage('Основной процесс')],settings:{autoBus:true}};await activateDocument(p);S.fileDirty=true;updateStatus();}));
@@ -4967,23 +5046,30 @@ async function home(){
  if($('#home-server'))$('#home-server').onclick=caught(openServerDocument);
  $('#app').ondragover=e=>e.preventDefault();$('#app').ondrop=e=>{if(!S.home)return;e.preventDefault();const f=e.dataTransfer.files[0];if(f)openDocumentFile(f).catch(err=>toast(err.message));};
 }
-function parseDocumentText(text){
- const input=String(text).replace(/^\uFEFF/,'').trim();if(input.startsWith('{'))return normalize(JSON.parse(input));
- const doc=new DOMParser().parseFromString(input,'text/html');const node=doc.querySelector('script#pipeline-document[type="application/json"]');if(node)return normalize(JSON.parse(node.textContent));
+const editableHTMLMarker='meta[name="pipeline-studio-mode"][content="editable"]';
+function readDocumentText(text){
+ const input=String(text).replace(/^\uFEFF/,'').trim();
+ if(input.startsWith('{'))return {project:normalize(JSON.parse(input)),editableHTML:false};
+ const doc=new DOMParser().parseFromString(input,'text/html'),node=doc.querySelector('script#pipeline-document[type="application/json"]');
+ if(node)return {project:normalize(JSON.parse(node.textContent)),editableHTML:!!doc.head.querySelector(editableHTMLMarker)};
  // Read only the literal JSON value from legacy exports. No eval / script execution.
  for(const script of doc.querySelectorAll('script')){
   const match=script.textContent.match(/(?:^|;)\s*window\.SEED\s*=\s*/);if(!match)continue;
   const raw=script.textContent.slice(match.index+match[0].length);let inString=false,escape=false,depth=0,start=-1;
   for(let i=0;i<raw.length;i++){const ch=raw[i];if(inString){if(escape)escape=false;else if(ch==='\\')escape=true;else if(ch==='"')inString=false;continue;}
-   if(ch==='"'){inString=true;continue;}if(ch==='{'){if(start<0)start=i;depth++;}else if(ch==='}'){depth--;if(depth===0&&start>=0)return normalize(JSON.parse(raw.slice(start,i+1)));}
+   if(ch==='"'){inString=true;continue;}if(ch==='{'){if(start<0)start=i;depth++;}else if(ch==='}'){depth--;if(depth===0&&start>=0)return {project:normalize(JSON.parse(raw.slice(start,i+1))),editableHTML:false};}
    if(start<0&&!/\s/.test(ch)&&ch!=='{')break;
   }
  }
  throw Error('Это не документ Pipeline Studio. Нужен HTML / JSON с данными схемы, а не сама программа Studio.');
 }
+function parseDocumentText(text){return readDocumentText(text).project;}
 const drawioFile=name=>/\.(?:drawio|xml)$/i.test(name);
 async function openDocumentText(text,options){
- if(!drawioFile(options.name))return activateDocument(parseDocumentText(text),options);
+ if(!drawioFile(options.name)){
+  const {project,editableHTML}=readDocumentText(text);
+  return activateDocument(project,{...options,editableHTML});
+ }
  if(options.openToken!==documentOpenVersion)return;
  const title=options.name.replace(/(?:\.drawio)?\.(?:drawio|xml)$/i,'')||'Схема draw.io';
  const project=await C.importDrawio(text,title);
@@ -5061,7 +5147,7 @@ function assetURL(m,preview=false){
   if(S.project?.materialBaseURL&&httpURL(S.project.materialBaseURL))return new URL(encoded,S.project.materialBaseURL.replace(/\/?$/,'/')).href;
   // A preview may have no resolvable base (e.g. about:blank). Missing media
   // must never abort document startup; folder selection can resolve it later.
-  if(DOC.direct||DOC.nativePath){try{const u=new URL(encoded,DOC.direct?location.href:nativeFilePath(DOC.nativePath)?.url);return ['http:','https:','file:'].includes(u.protocol)?u.href:'';}catch{}}
+  if(DOC.direct||DOC.nativePath||DOC.browserURL){try{const base=DOC.nativePath?nativeFilePath(DOC.nativePath)?.url:DOC.browserURL||location.href,u=new URL(encoded,base);return ['http:','https:','file:'].includes(u.protocol)?u.href:'';}catch{}}
  }
  const nativePath=preview?m.previewNativePath:m.nativePath;if(location.protocol==='file:'&&nativePath&&!DOC.sessionFiles.has(key))return nativeFilePath(nativePath)?.url||'';
  if(preview&&m.previewURL)return httpURL(m.previewURL)||'';
@@ -5166,32 +5252,56 @@ async function portableProject(embed=false,snapshot=null,documentPath=DOC.native
  p.portableAssets={};for(const m of p.materials)for(const key of ['asset','previewAsset']){const id=m[key];if(!id||p.portableAssets[id])continue;let blob;if(S.server){const r=await fetch(legacyAssetURL(m,key==='previewAsset'));if(!r.ok)throw Error('Недоступен '+m.title);blob=await r.blob();}else blob=await dbGet('asset:'+id);if(!blob)throw Error('Отсутствует вложение: '+m.title);p.portableAssets[id]=await dataURL(blob);}
  return p;
 }
-async function buildDocumentHTML(project){
+async function buildDocumentHTML(project,{editableHTML=false}={}){
  const [css,core,app]=await Promise.all([sourceText('style.css','style-source'),sourceText('core.js','core-source'),sourceText('app.js','app-source')]);const end='</scr'+'ipt>';
- const text='<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>'+esc(project.title)+' — Pipeline</title><style id="style-source">'+css+'</style></head><body><div id="app"></div><div id="modal-root"></div><div id="toast" role="status"></div><script id="pipeline-document" type="application/json">'+safeJSON(project)+end+'<script>window.STUDIO_DOCUMENT=true;window.PORTABLE_READONLY=true;window.EMOJI='+safeJSON(EMOJI)+';'+end+'<script id="core-source">'+core.replace(/<\/script/gi,'<\\/script')+end+'<script id="app-source">'+app.replace(/<\/script/gi,'<\\/script')+end+'</body></html>';
+ const marker=editableHTML?'<meta name="pipeline-studio-mode" content="editable">':'';
+ const text='<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'+marker+'<title>'+esc(project.title)+' — Pipeline</title><style id="style-source">'+css+'</style></head><body><div id="app"></div><div id="modal-root"></div><div id="toast" role="status"></div><script id="pipeline-document" type="application/json">'+safeJSON(project)+end+'<script>window.STUDIO_DOCUMENT=true;window.PORTABLE_READONLY='+String(!editableHTML)+';window.EMOJI='+safeJSON(EMOJI)+';'+end+'<script id="core-source">'+core.replace(/<\/script/gi,'<\\/script')+end+'<script id="app-source">'+app.replace(/<\/script/gi,'<\\/script')+end+'</body></html>';
  if(new Blob([text]).size>40*1024*1024)throw Error('Документ превышает 40 МБ');return text;
 }
-function saveDocument(asNew=false){commitActiveEditors();const doc=DOC,run=()=>DOC===doc&&!S.home?writeDocument(asNew):undefined;const job=(doc.saveQueue||Promise.resolve()).then(run,run);doc.saveQueue=job.catch(()=>{});return job;}
-async function writeDocument(asNew=false){
- if(!S.project)return;const doc=DOC,key=DOC.key;let handle=asNew||!DOC.handle?.name?.toLowerCase().endsWith('.html')?null:DOC.handle;const name=prettyName(S.project.title)+'.html';
+function saveDocument(asNew=false,options={}){
+ if(S.readOnly)return;
+ commitActiveEditors();
+ const doc=DOC,run=()=>DOC===doc&&!S.home?writeDocument(asNew,options):undefined;
+ const job=(doc.saveQueue||Promise.resolve()).then(run,run);doc.saveQueue=job.catch(()=>{});return job;
+}
+async function writeDocument(asNew=false,{editableHTML=!!DOC.editableHTML}={}){
+ if(!S.project)return;
+ const doc=DOC,key=DOC.key,converting=editableHTML&&!DOC.editableHTML;
+ const current=()=>DOC===doc&&DOC.key===key&&!S.home;
+ let handle=asNew||!DOC.handle?.name?.toLowerCase().endsWith('.html')?null:DOC.handle;
+ const suffix=converting?' — редактируемый.html':'.html',title=prettyName(S.project.title),encoder=new TextEncoder();
+ const {read}=encoder.encodeInto(title,new Uint8Array(250-encoder.encode(suffix).length));
+ const name=title.slice(0,read)+suffix;
  if(nativeAvailable()){
   let target=DOC.nativePath&&/\.html?$/i.test(DOC.nativePath)&&!asNew?{nativePath:DOC.nativePath,digest:DOC.nativeDigest}:await nativeCall('pick-save',{name,documentPath:DOC.nativePath||''});if(target.cancelled)return;
-  if(DOC!==doc||DOC.key!==key)return;const version=S.editVersion,snapshot=documentSnapshot(),sourceDocumentPath=DOC.nativePath||'',project=await portableProject(false,snapshot,target.nativePath,sourceDocumentPath),text=await buildDocumentHTML(project),saved=await nativeCall('save',{nativePath:target.nativePath,digest:target.digest,text});if(DOC!==doc||DOC.key!==key)return;
+  if(!current())return;const version=S.editVersion,snapshot=documentSnapshot(),sourceDocumentPath=DOC.nativePath||'',project=await portableProject(false,snapshot,target.nativePath,sourceDocumentPath),text=await buildDocumentHTML(project,{editableHTML}),saved=await nativeCall('save',{nativePath:target.nativePath,digest:target.digest,text});if(!current())return;
   if(!S.server&&sourceDocumentPath&&recentFilePath(saved.nativePath)!==recentFilePath(sourceDocumentPath))DOC.key=C.uid('doc');
-  applySavedMaterialPaths(S.project,snapshot,project,saved.nativePath,sourceDocumentPath);for(const history of [...S.history,...S.redo])applySavedMaterialPaths(history,snapshot,project,saved.nativePath,sourceDocumentPath);DOC.nativePath=saved.nativePath;DOC.nativeDigest=saved.digest;DOC.name=saved.filename;DOC.path=saved.nativePath;DOC.handle=null;S.dirty=true;S.fileDirty=S.editVersion!==version;DOC.exportedAt=Date.now();await save();if(DOC!==doc)return;await rememberDocument();updateStatus();toast(S.fileDirty?'HTML записан. Более поздние правки ещё не сохранены в файл.':'HTML записан. Источники остались на своих местах.');return;
+  applySavedMaterialPaths(S.project,snapshot,project,saved.nativePath,sourceDocumentPath);for(const history of [...S.history,...S.redo])applySavedMaterialPaths(history,snapshot,project,saved.nativePath,sourceDocumentPath);DOC.nativePath=saved.nativePath;DOC.nativeDigest=saved.digest;DOC.name=saved.filename;DOC.path=saved.nativePath;DOC.handle=null;DOC.editableHTML=editableHTML;S.dirty=true;S.fileDirty=S.editVersion!==version;DOC.exportedAt=Date.now();await save();if(DOC!==doc)return;await rememberDocument();updateStatus();toast(S.fileDirty?'HTML записан. Более поздние правки ещё не сохранены в файл.':editableHTML?'Редактируемый HTML записан.':'HTML записан. Источники остались на своих местах.');return;
  }
  // Pick first, before asynchronous packaging can consume transient user activation.
- if(!handle&&window.showSaveFilePicker&&window.isSecureContext){try{handle=await showSaveFilePicker({suggestedName:asNew?name:(DOC.name?.toLowerCase().endsWith('.html')?DOC.name:name),startIn:DOC.handle||DOC.root||'documents',types:[{description:'Документ Pipeline',accept:{'text/html':['.html']}}]});}catch(e){if(e.name==='AbortError')return;if(!['SecurityError','NotAllowedError'].includes(e.name))throw e;}}
- if(DOC!==doc||DOC.key!==key)return;const version=S.editVersion,p=await portableProject(false),text=await buildDocumentHTML(p),blob=new Blob([text],{type:'text/html;charset=utf-8'});
- if(handle){if(await handle.queryPermission({mode:'readwrite'})!=='granted'&&await handle.requestPermission({mode:'readwrite'})!=='granted')throw Error('Сохранение не разрешено. Используйте «Скачать HTML».');const writer=await handle.createWritable();try{await writer.write(blob);await writer.close();}catch(e){try{await writer.abort();}catch{}throw e;}if(DOC!==doc||DOC.key!==key)return;
+ const suggestedName=!asNew&&/\.html?$/i.test(DOC.name||'')?DOC.name:name;
+ if(!handle&&window.showSaveFilePicker&&window.isSecureContext){try{handle=await showSaveFilePicker({suggestedName,startIn:DOC.handle||DOC.root||'documents',types:[{description:'Документ Pipeline',accept:{'text/html':['.html']}}]});}catch(e){if(e.name==='AbortError')return;if(!['SecurityError','NotAllowedError'].includes(e.name))throw e;}}
+ if(!current())return;
+ if(handle&&await handle.queryPermission({mode:'readwrite'})!=='granted'&&await handle.requestPermission({mode:'readwrite'})!=='granted'){
+  if(!editableHTML)throw Error('Сохранение не разрешено. Используйте «Скачать HTML».');
+  handle=null;
+ }
+ if(!current())return;
+ const version=S.editVersion,p=await portableProject(false),text=await buildDocumentHTML(p,{editableHTML}),blob=new Blob([text],{type:'text/html;charset=utf-8'});
+ if(!current())return;
+ if(handle){const writer=await handle.createWritable();try{await writer.write(blob);await writer.close();}catch(e){try{await writer.abort();}catch{}throw e;}if(!current())return;
   if(!S.server&&DOC.handle&&DOC.handle!==handle){
    let same=false;try{same=await handle.isSameEntry(DOC.handle);}catch{}
    if(DOC!==doc||DOC.key!==key)return;
    if(!same){DOC.key=C.uid('doc');S.dirty=true;}
   }
-  DOC.handle=handle;DOC.name=handle.name;
+  DOC.handle=handle;DOC.name=handle.name;DOC.editableHTML=editableHTML;
+ }else if(editableHTML){
+  download(blob,suggestedName);
+  toast('Редактируемый HTML скачан отдельным файлом.',6500);
+  return;
  }else{throw Error('Для записи текущего файла откройте документ через окно выбора файла в Chrome или Edge. Отдельную копию можно создать через меню «Документ» → «Скачать HTML».');}
- if(handle&&DOC.root){try{const rel=await DOC.root.resolve(handle);if(DOC!==doc)return;if(rel)DOC.path=DOC.folderName+'/'+rel.join('/');else if(asNew)DOC.path='';if(!rel&&asNew){DOC.root=null;DOC.folderName='';}}catch{if(DOC!==doc)return;if(asNew)DOC.path='';}}else if(asNew)DOC.path='';DOC.exportedAt=Date.now();S.fileDirty=S.editVersion!==version;await save();if(DOC!==doc)return;await rememberDocument();updateStatus();toast(S.fileDirty?'HTML записан. Более поздние правки ещё не сохранены в файл.':'HTML документа записан. Материалы остаются отдельными файлами.',6500);
+ if(handle&&DOC.root){try{const rel=await DOC.root.resolve(handle);if(DOC!==doc)return;if(rel)DOC.path=DOC.folderName+'/'+rel.join('/');else if(asNew)DOC.path='';if(!rel&&asNew){DOC.root=null;DOC.folderName='';}}catch{if(DOC!==doc)return;if(asNew)DOC.path='';}}else if(asNew)DOC.path='';DOC.exportedAt=Date.now();S.fileDirty=S.editVersion!==version;await save();if(DOC!==doc)return;await rememberDocument();updateStatus();toast(S.fileDirty?'HTML записан. Более поздние правки ещё не сохранены в файл.':editableHTML?'Редактируемый HTML записан.':'HTML документа записан. Материалы остаются отдельными файлами.',6500);
 }
 async function exportHTML(){closeModal();const p=await portableProject(false);const text=await buildDocumentHTML(p);download(new Blob([text],{type:'text/html;charset=utf-8'}),prettyName(p.title)+'.html');toast('HTML документа создан. Внешние материалы в него не встроены.');}
 async function exportJSON(embed=false){const p=await portableProject(embed);download(new Blob([JSON.stringify(p,null,2)],{type:'application/json'}),prettyName(p.title)+(embed?'-backup':'')+'.json');toast(embed?'JSON-резервная копия подготовлена':'Данные документа сохранены отдельно');}
@@ -5243,12 +5353,23 @@ function v4NodeHTML(n,print=false){
  return `<div class="node ${esc(n.type)} ${S.selected.has(n.id)&&!print?'selected':''} ${badges.length?'has-materials':''} ${n.locked?'position-locked':''}" data-node="${esc(n.id)}" style="left:${n.x}px;top:${n.y}px;width:${n.w}px;height:${n.h}px;background:${esc(n.fill||'#fff')};border-color:${esc(n.stroke||'#9aa8bf')};font-size:${n.fontSize||13}px"><div class="node-body">${body}</div>${attached}${mh}${handles}${toggle}${n.locked&&!print?'<span class="node-lock" title="Положение зафиксировано">▣</span>':''}</div>`;
 }
 function portDescription(n,p){if(p.rowId){const r=n.table?.rowIds.indexOf(p.rowId);return `${portLabels[p.side]} · строка ${(r??0)+1}`;}return (portLabels[p.side]||p.side)+' · блок';}
-function renderScene(){if(S.home||!S.project||!$('#nodes'))return;const temporary=activeMoveCommand()?.preview,checked=temporary?.movement||S.dragMovement?.feedback,pg=temporary||page();S.display=checked?.display&&checked.nodes===pg.nodes&&checked.edges===pg.edges&&checked.buses===pg.buses?checked.display:C.display(pg,collapsed(),S.compact,S.folded,{collapsedRows:collapsedRows(),tableClassViews:S.tableClassViews,labelScope:currentLabelScope()?.id});setSceneMarkup($('#frames'),labelFrames(S.display));renderLabelScope();const existing=new Map([...$('#nodes').children].map(el=>[el.dataset.node,el]));
- if(S.dragMoving&&existing.size===S.display.nodes.length&&S.display.nodes.every(n=>existing.has(n.id))){
+function renderScene(){
+ if(S.home||!S.project||!$('#nodes'))return;
+ const pg=page(),moving=S.dragMovement;
+ const blockPreview=moving?.page===pg&&moving.version===S.editVersion?moving.preview:null;
+ const preview=activeMoveCommand()?.preview||blockPreview,shown=preview||pg,checked=preview?.movement;
+ S.display=checked?.display&&checked.nodes===shown.nodes&&checked.edges===shown.edges&&checked.buses===shown.buses
+  ?checked.display:C.display(shown,collapsed(),S.compact,S.folded,{collapsedRows:collapsedRows(),tableClassViews:S.tableClassViews,labelScope:currentLabelScope()?.id});
+ setSceneMarkup($('#frames'),labelFrames(S.display));renderLabelScope();
+ const existing=new Map([...$('#nodes').children].map(el=>[el.dataset.node,el]));
+ if((blockPreview||S.dragMoving&&!moving)&&existing.size===S.display.nodes.length&&S.display.nodes.every(n=>existing.has(n.id))){
   for(const n of S.display.nodes){
    const el=existing.get(n.id),point=n.junction||n.importPoint;
-   el.style.left=(point?n.x+n.w/2:n.x)+'px';el.style.top=(point?n.y+n.h/2:n.y)+'px';
-   if(!point){el.style.width=n.w+'px';el.style.height=n.h+'px';}
+   const next={left:(point?n.x+n.w/2:n.x)+'px',top:(point?n.y+n.h/2:n.y)+'px'};
+   if(!point){next.width=n.w+'px';next.height=n.h+'px';}
+   if(Object.entries(next).some(([key,value])=>el.style[key]!==value)){
+    Object.assign(el.style,next);nodeMarkup.delete(el);
+   }
   }
  }
  else{const container=$('#nodes'),keep=new Set();for(const n of S.display.nodes){const html=nodeHTML(n);let el=existing.get(n.id);if(!el||nodeMarkup.get(el)!==html){const template=document.createElement('template');template.innerHTML=html;const next=template.content.firstElementChild;nodeMarkup.set(next,html);if(el)el.replaceWith(next);else container.append(next);el=next;}keep.add(n.id);}for(const [id,el] of existing)if(!keep.has(id))el.remove();}renderEdges();renderInk();transform();updateConnectStatus();renderMoveCommand();highlightCommonPorts();renderGuides();}
@@ -5322,8 +5443,8 @@ function restoreHistory(p){
  const host=selected();S.iconEdit=!!(iconEdit&&host?.icons?.length);S.selectedIcon=host?.icons?.length?Math.min(S.selectedIcon,host.icons.length-1):0;
  resetConnectionCommand();changed();render();
 }
-async function undo(){if(S.readOnly||!S.history.length)return;S.redo.push(historySnapshot());restoreHistory(S.history.pop());}
-async function redo(){if(S.readOnly||!S.redo.length)return;S.history.push(historySnapshot());restoreHistory(S.redo.pop());}
+async function undo(){if(S.readOnly)return;cancelCanvasGesture();if(!S.history.length)return;S.redo.push(historySnapshot());restoreHistory(S.history.pop());}
+async function redo(){if(S.readOnly)return;cancelCanvasGesture();if(!S.redo.length)return;S.history.push(historySnapshot());restoreHistory(S.redo.pop());}
 function makeNode(type,x,y){const n=legacyMakeNode(type,x,y);n.collapsible=false;n.locked=false;n.relativeLock=true;if(type==='label')Object.assign(n,{title:'Кулиса',w:210,h:58,labelMode:'sign',labelMembers:[],bold:true,align:'left',relativeLock:false,fill:'#eaf0fc',stroke:'#9baed0'});if(n.table){C.initTable(n);n.h=C.tableMetrics(n).total;}return n;}
 function v4AddNode(type,point=nodeCenter()){change(()=>{S.project.pages[S.pageIndex]=C.materializeLayout(page(),S.display);S.compact=false;const n=makeNode(type,point.x,point.y);page().nodes.push(n);S.selected=new Set([n.id]);S.selectedEdge=S.selectedBus=null;S.selectedEdges.clear();S.tool='select';});}
 async function onAppClick(e){
@@ -5367,7 +5488,10 @@ async function onAppClick(e){
 async function v3Action(a){
  if(a==='close-project')return closeProject();if(a==='home')return home();if(a==='import-drawio')return openDocumentPicker(true);if(a==='open-document'||a==='import')return openDocumentPicker();if(a==='bind-folder')return bindFolder();
  if(a==='toggle-left'||a==='toggle-right'){S[a==='toggle-left'?'leftHidden':'rightHidden']=!S[a==='toggle-left'?'leftHidden':'rightHidden'];applyPanelState();renderSubbar();return;}
- if(a==='save-document'||a==='save')return saveDocument();if(a==='save-as')return saveDocument(true);if(a==='download-html'||a==='portable-view'||a==='portable-edit')return exportHTML();
+ if(a==='save-document'||a==='save')return saveDocument();
+ if(a==='save-as')return saveDocument(true);
+ if(a==='save-editable-html'||a==='portable-edit')return saveDocument(true,{editableHTML:true});
+ if(a==='download-html'||a==='portable-view')return exportHTML();
  if(a==='export-json')return exportJSON(false);if(a==='backup-json')return exportJSON(true);if(a==='externalize')return externalizeAssets();
  if(a==='menu')return projectMenu();if(a==='help')return help();if(a==='publish'&&!S.server)return exportHTML();
  if(a==='expand-all'||a==='collapse-all'){
@@ -5439,7 +5563,12 @@ function v4OnPointerDown(e){
  if(S.home)return;closePopover();S.justDragged=false;const target=e.target,wp=worldPoint(e);
  if(target.closest('button,a,[data-open-material],[data-node-material],.material-badges,.collapse-node'))return;
  if(e.button===1||S.space||S.tool==='pan')return legacyOnPointerDown(e);if(e.button!==0)return;
- const busHandle=target.closest('[data-bus-handle]');if(busHandle&&!S.readOnly){const bus=page().buses.find(b=>b.id===busHandle.dataset.busHandle),route=S.bundle.buses.find(b=>b.id===bus.id);let moved=false;startDrag(e,ev=>{if(!moved){checkpoint();moved=true;}const p=worldPoint(ev);const sign=['left','top'].includes(route.anchor.side)?-1:1;bus.offset=Math.max(24,sign*(route.vertical?p.x-route.anchor.x:p.y-route.anchor.y));renderEdges();},()=>{if(moved){changed();renderInspector();}});return;}
+ const busHandle=target.closest('[data-bus-handle]');
+ if(busHandle&&!S.readOnly){
+  const bus=page().buses.find(b=>b.id===busHandle.dataset.busHandle);
+  if(bus)dragBusHandle(e,bus,wp);
+  return;
+ }
  const icon=target.closest('[data-icon-index]');if(icon&&S.iconEdit&&!S.readOnly){const n=page().nodes.find(n=>n.id===icon.dataset.iconNode);if(n.locked)return;S.selectedIcon=Number(icon.dataset.iconIndex);const ic=n.icons[S.selectedIcon],origin={x:ic.x??-18,y:ic.y??-18};let moved=false;e.preventDefault();startDrag(e,ev=>{const p=worldPoint(ev);if(!moved){checkpoint();moved=true;}let dx=p.x-wp.x,dy=p.y-wp.y;if(ev.shiftKey){if(Math.abs(dx)>=Math.abs(dy))dy=0;else dx=0;}ic.x=origin.x+dx;ic.y=origin.y+dy;icon.style.left=ic.x+'px';icon.style.top=ic.y+'px';},()=>{if(moved){changed();render();}});return;}
  const port=target.closest('[data-port]');if(port&&!S.readOnly){startPortConnection(e,port);return;}
  if(target.closest('[data-route-index]')||!['select','pan'].includes(S.tool))return legacyOnPointerDown(e);
@@ -6206,11 +6335,11 @@ function reviewProjectLinks(){
  rows();
 }
 function projectMenu(){
- const groups=[['Проект',[['open-document','folder','Открыть документ','Выбрать схему Studio или draw.io'],['import-drawio','importDiagram','Импорт из draw.io','Открыть draw.io или XML как редактируемую схему'],['review-links','reviewDiagram','Проверка схемы','Найти оборванные переходы и привязки'],...(featureEnabled('development')?[['development-tasks','checklist','Задачи схемы','Проверить готовность и выгрузить задачи']]:[]),...(!S.readOnly?[['project-feature-settings','settings','Настройки проекта','Включить режим готовности']]:[]),['close-project','closeProject','Закрыть проект','Сохранить черновик и вернуться к недавним документам'],['interface-settings','settings','Интерфейс','Изменить масштаб панелей и окон'],...(desktopAvailable()?[['application-settings','preview','Просмотр офисных файлов','Выбрать приложение для оригиналов офисных файлов']]:[])]],['Сохранение',S.readOnly?[['download-html','download','Скачать HTML','Создать автономный просмотрщик схемы с внешними материалами'],['export-json','data','Данные JSON','Сохранить данные схемы без программы']]:[['save-document','save','Сохранить HTML','Обновить текущий HTML на диске · Ctrl+S'],['save-as','saveAs','Сохранить как…','Записать документ в новый HTML · Ctrl+Shift+S'],['download-html','download','Скачать HTML','Скачать отдельную копию HTML документа'],['export-json','data','Данные JSON','Сохранить данные схемы без программы']]],['Материалы',[['bind-folder','folderAdd','Подключить папку материалов','Выбрать или сменить корневую папку материалов'],['registry','registry','Материалы','Открыть реестр файлов, адресов и внутренних ссылок'],...(S.readOnly?[]:[['externalize','extractFiles','Вынести вложения','Записать старые встроенные вложения в папку materials'],['backup-json','backup','Резервная копия','JSON с данными схемы и прежними встроенными вложениями']])]],...(!S.readOnly?[['Редактирование',[['rename-project','rename','Название проекта','Переименовать текущий документ'],['rename-page','pages','Название листа','Переименовать открытый лист схемы'],['layout','autoLayout','Автораскладка','Автоматически разместить блоки по связям'],['draw-settings','pen','Рисование','Настроить цвет, толщину и привязку рисунков'],['block-library','blockLibrary','Пользовательские блоки','Открыть библиотеку и конструктор блоков'],['groups','group','Подпроцессы','Организовать блоки в группы и метки']]]]:[]),['Вывод',[['print','pdf','PDF / печать','Распечатать схему или сохранить PDF средствами браузера']]]];
+ const groups=[['Проект',[['open-document','folder','Открыть документ','Выбрать схему Studio или draw.io'],['import-drawio','importDiagram','Импорт из draw.io','Открыть draw.io или XML как редактируемую схему'],['review-links','reviewDiagram','Проверка схемы','Найти оборванные переходы и привязки'],...(featureEnabled('development')?[['development-tasks','checklist','Задачи схемы','Проверить готовность и выгрузить задачи']]:[]),...(!S.readOnly?[['project-feature-settings','settings','Настройки проекта','Включить режим готовности']]:[]),['close-project','closeProject','Закрыть проект','Сохранить черновик и вернуться к недавним документам'],['interface-settings','settings','Интерфейс','Изменить масштаб панелей и окон'],...(desktopAvailable()?[['application-settings','preview','Просмотр офисных файлов','Выбрать приложение для оригиналов офисных файлов']]:[])]],['Сохранение',S.readOnly?[['download-html','download','Скачать HTML','Создать автономный просмотрщик схемы с внешними материалами'],['export-json','data','Данные JSON','Сохранить данные схемы без программы']]:[['save-document','save','Сохранить HTML','Обновить текущий HTML на диске · Ctrl+S'],['save-as','saveAs','Сохранить как…','Записать документ в новый HTML · Ctrl+Shift+S'],['save-editable-html','edit','Сохранить редактируемый HTML…','Записать копию, которую можно править прямо в браузере'],['download-html','download','Скачать HTML для просмотра','Скачать автономный просмотрщик схемы с внешними материалами'],['export-json','data','Данные JSON','Сохранить данные схемы без программы']]],['Материалы',[['bind-folder','folderAdd','Подключить папку материалов','Выбрать или сменить корневую папку материалов'],['registry','registry','Материалы','Открыть реестр файлов, адресов и внутренних ссылок'],...(S.readOnly?[]:[['externalize','extractFiles','Вынести вложения','Записать старые встроенные вложения в папку materials'],['backup-json','backup','Резервная копия','JSON с данными схемы и прежними встроенными вложениями']])]],...(!S.readOnly?[['Редактирование',[['rename-project','rename','Название проекта','Переименовать текущий документ'],['rename-page','pages','Название листа','Переименовать открытый лист схемы'],['layout','autoLayout','Автораскладка','Автоматически разместить блоки по связям'],['draw-settings','pen','Рисование','Настроить цвет, толщину и привязку рисунков'],['block-library','blockLibrary','Пользовательские блоки','Открыть библиотеку и конструктор блоков'],['groups','group','Подпроцессы','Организовать блоки в группы и метки']]]]:[]),['Вывод',[['print','pdf','PDF / печать','Распечатать схему или сохранить PDF средствами браузера']]]];
  modal('Документ',`<div class="document-menu">${groups.map(([title,items])=>`<section class="document-command-group"><h3>${title}</h3><div class="document-command-grid">${items.map(args=>menuCommand(...args)).join('')}</div></section>`).join('')}</div>`,'',true);$('.modal').classList.add('document-menu-dialog');$$('[data-action]',$('.modal')).forEach(b=>b.onclick=()=>{const cmd=b.dataset.action;if(!['save-document','save-as','externalize'].includes(cmd))closeModal();action(cmd).catch(err=>toast(err.message,8500));});
 }
 
-function help(){modal('Как работать в Studio '+RELEASE,`<div class="help-grid"><section><h3>Программа и документы</h3><p>Pipeline-Studio.html — пустая среда с домашним экраном. Откройте свой HTML / JSON, работайте и нажмите «Сохранить HTML». HTML документа при прямом открытии работает как просмотрщик. Чтобы его редактировать, откройте его через Studio.</p><p>Недавние документы — браузерные черновики. Кнопка «Открыть» читает файл; если есть более свежий черновик, восстанавливает его. При отсутствии разрешения выберите файл снова. Автосохранение не переписывает HTML на диске.</p><h3>Материалы в папках</h3><p>Путь materials/video.mp4 отсчитывается от папки HTML документа. Выбирайте папку проекта, чтобы Studio получила доступ к файлам. Одноимённые файлы не переименовываются и не копируются автоматически. Видео не кодируется в HTML; лимита 150 МБ на внешние материалы нет.</p><p>PDF и видео отображает браузер. Word / презентации требуют отдельного PDF-превью для просмотра в окне. Публичные облачные конвертеры не используются.</p></section><section><h3>Цепочки</h3><p>В свойствах любого блока включите «Сворачивать цепочку». Кнопка ⊞ / ⊟ на нём скрывает следующие блоки по связям. Общий этап не скрывается, пока к нему есть путь от другой открытой ветки. Примечание по умолчанию считается сопроводительным элементом подключённого шага и не создаёт отдельный вход. При необходимости включите «Это самостоятельный шаг процесса». В свойствах связи можно отключить «Учитывать в цепочке».</p><p>«Граница» сохраняет блок видимым при сворачивании предшественника. Подпроцессы теперь служат необязательными метками, а не обязательными областями для сворачивания.</p><h3>Соединения и гребёнки</h3><p>Щёлкните плюс первого порта, затем плюс второго; протягивание тоже работает. Для таблицы включайте порты заголовка и строк независимо. Гребёнка объединяет выбранные через Shift связи, в том числе без общего порта; логические пары сохраняются. Общую линию можно двигать за маркер на пересечении. «Добавить ветвь» позволяет последовательно выбирать новые порты; Esc завершает добавление.</p></section><section><h3>Точная правка</h3><p>Shift + перетаскивание — строго по одной оси. Shift + щелчок — выделение нескольких объектов. Режимы привязки находятся внизу справа: края, центры, порты и сетка. Alt временно отключает привязки. Кнопка цепочки включает перенос потомков. Фиксация запрещает случайное перемещение / изменение размера блока; текст остаётся редактируемым.</p><p>Выберите блок и тяните саму картинку внутри него. «Редактировать картинки» показывает рамку изменения размера. Эмодзи остаются частью текста. Их размер и смещение можно задавать числами.</p><h3>Клавиши</h3><p>Ctrl+Z — отмена, Ctrl+Y / Ctrl+Shift+Z — повтор, в том числе с русской раскладкой. Ctrl+S — сохранить документ; Ctrl+Shift+S — сохранить как. Стрелки — 1 px, Shift + стрелки — 10 px. Esc — отменить соединение / закрыть окно.</p><p>Двойной щелчок по ячейке редактирует текст прямо на схеме; Ctrl+Enter применяет правку, Esc отменяет. У выбранной таблицы тяните границы строк и столбцов; кнопки над ней добавляют строку, столбец или открывают продвинутый редактор. В его заголовке есть кнопка полного экрана. В таблице задаются ширины столбцов и высоты строк. Значение высоты 0 подбирает её по содержимому. При ручной малой высоте текст может быть обрезан. Объединённая ячейка занимает сумму размеров её строк / столбцов.</p></section></div>`);}
+function help(){modal('Как работать в Studio '+RELEASE,`<div class="help-grid"><section><h3>Программа и документы</h3><p>Pipeline-Studio.html — пустая среда с домашним экраном. Откройте свой HTML / JSON, работайте и нажмите «Сохранить HTML». Обычный HTML открывается для просмотра. Через «Документ» → «Сохранить редактируемый HTML» можно создать копию со встроенным редактором. В браузере Ctrl+S записывает изменения в выбранный файл или скачивает копию, если браузер не даёт доступ на запись.</p><p>Недавние документы — браузерные черновики. Кнопка «Открыть» читает файл; если есть более свежий черновик, восстанавливает его. При отсутствии разрешения выберите файл снова. Автосохранение не переписывает HTML на диске.</p><h3>Материалы в папках</h3><p>Путь materials/video.mp4 отсчитывается от папки HTML документа. Выбирайте папку проекта, чтобы Studio получила доступ к файлам. Одноимённые файлы не переименовываются и не копируются автоматически. Видео не кодируется в HTML; лимита 150 МБ на внешние материалы нет.</p><p>PDF и видео отображает браузер. Word / презентации требуют отдельного PDF-превью для просмотра в окне. Публичные облачные конвертеры не используются.</p></section><section><h3>Цепочки</h3><p>В свойствах любого блока включите «Сворачивать цепочку». Кнопка ⊞ / ⊟ на нём скрывает следующие блоки по связям. Общий этап не скрывается, пока к нему есть путь от другой открытой ветки. Примечание по умолчанию считается сопроводительным элементом подключённого шага и не создаёт отдельный вход. При необходимости включите «Это самостоятельный шаг процесса». В свойствах связи можно отключить «Учитывать в цепочке».</p><p>«Граница» сохраняет блок видимым при сворачивании предшественника. Подпроцессы теперь служат необязательными метками, а не обязательными областями для сворачивания.</p><h3>Соединения и гребёнки</h3><p>Щёлкните плюс первого порта, затем плюс второго; протягивание тоже работает. Для таблицы включайте порты заголовка и строк независимо. Гребёнка объединяет выбранные через Shift связи, в том числе без общего порта; логические пары сохраняются. Общую линию можно двигать за маркер на пересечении. «Добавить ветвь» позволяет последовательно выбирать новые порты; Esc завершает добавление.</p></section><section><h3>Точная правка</h3><p>Shift + перетаскивание — строго по одной оси. Shift + щелчок — выделение нескольких объектов. Режимы привязки находятся внизу справа: края, центры, порты и сетка. Alt временно отключает привязки. Кнопка цепочки включает перенос потомков. Фиксация запрещает случайное перемещение / изменение размера блока; текст остаётся редактируемым.</p><p>Выберите блок и тяните саму картинку внутри него. «Редактировать картинки» показывает рамку изменения размера. Эмодзи остаются частью текста. Их размер и смещение можно задавать числами.</p><h3>Клавиши</h3><p>Ctrl+Z — отмена, Ctrl+Y / Ctrl+Shift+Z — повтор, в том числе с русской раскладкой. Ctrl+S — сохранить документ; Ctrl+Shift+S — сохранить как. Стрелки — 1 px, Shift + стрелки — 10 px. Esc — отменить соединение / закрыть окно.</p><p>Двойной щелчок по ячейке редактирует текст прямо на схеме; Ctrl+Enter применяет правку, Esc отменяет. У выбранной таблицы тяните границы строк и столбцов; кнопки над ней добавляют строку, столбец или открывают продвинутый редактор. В его заголовке есть кнопка полного экрана. В таблице задаются ширины столбцов и высоты строк. Значение высоты 0 подбирает её по содержимому. При ручной малой высоте текст может быть обрезан. Объединённая ячейка занимает сумму размеров её строк / столбцов.</p></section></div>`);}
 async function openServerDocument({openToken=null}={}){const token=openToken??++documentOpenVersion;const session=await request('/api/session');if(token!==documentOpenVersion)return;S.role=session.role;if(!session.role)return login();return loadServer({openToken:token});}
 async function loadServer({openToken=null}={}){
  const token=openToken??++documentOpenVersion;
@@ -6218,12 +6347,34 @@ async function loadServer({openToken=null}={}){
  if(S.role==='reader'){const list=await request('/api/publications');if(token!==documentOpenVersion)return;$('#app').innerHTML='<div class="login"><h1>Опубликованные процессы</h1>'+list.map(p=>`<a style="display:block;padding:14px" href="/?view=${encodeURIComponent(p.id)}">${esc(p.title)}</a>`).join('')+'</div>';return;}
  const p=await request('/api/project');await activateDocument(p,{name:'Серверный черновик',key:'server-draft',server:true,openToken:token});
 }
+async function openStandaloneDocument(data){
+ const editableHTML=!!document.head.querySelector(editableHTMLMarker)&&!S.pub,url=new URL(location.href);
+ url.hash='';
+ const name=decodeURIComponent(url.pathname.split('/').at(-1))||'Схема.html';
+ const options={name,readOnly:!editableHTML,direct:true,editableHTML};
+ let project=JSON.parse(data.textContent);
+ if(editableHTML){
+  options.browserURL=url.href;
+  if(globalThis.crypto?.subtle){
+   // A changed file or a copy at a different location starts from its own snapshot.
+   const bytes=new TextEncoder().encode(url.href+'\0'+data.textContent);
+   const digest=await crypto.subtle.digest('SHA-256',bytes);
+   options.key='editable-html:'+Array.from(new Uint8Array(digest),byte=>byte.toString(16).padStart(2,'0')).join('');
+   const recent=(await dbGet('recent-v3')||[]).find(record=>record.key===options.key);
+   if(recent?.fileDirty){
+    const draft=await dbGet('document:'+options.key);
+    if(draft?.id===project.id){project=draft;options.fileDirty=true;}
+   }
+  }
+ }
+ return activateDocument(project,options);
+}
 async function init(){
  try{try{setUIScale(localStorage.getItem('pipeline-studio:ui-scale'));}catch{}
   try{await idbOpen();}catch{S.volatile=true;}
   S.visibility={...S.visibility,...await dbGet('visibility-v074')};S.dialogSizes=await dbGet('dialog-sizes-v074')||{};S.editModes={...S.editModes,...await dbGet('editing-modes-v5')};S.chrome={...S.chrome,...await dbGet('canvas-chrome')};S.serverAvailable=!!window.STUDIO_SERVER;S.pub=S.serverAvailable?new URLSearchParams(location.search).get('view'):null;
   const data=$('script#pipeline-document[type="application/json"]');
-  if(data){await activateDocument(JSON.parse(data.textContent),{name:decodeURIComponent(location.pathname.split('/').at(-1)),readOnly:true,direct:true});return;}
+  if(data){await openStandaloneDocument(data);return;}
   if(window.STUDIO_DOCUMENT&&window.SEED){await activateDocument(window.SEED,{readOnly:true,direct:true});return;}
   if(S.pub){S.server=true;const s=await request('/api/session');S.role=s.role;if(!s.role)return login();return loadServer();}
   await home();
@@ -6403,7 +6554,9 @@ function renderShell(){
  for(const event of ['pointerenter','pointerleave'])host.addEventListener(event,()=>host.classList.remove('topbar-hide-now'));syncChrome();
  if(!S.eventsBound){S.eventsBound=true;document.addEventListener('keydown',onKey);document.addEventListener('keyup',e=>{if(e.code==='Space')S.space=false;});
   $('#modal-root').addEventListener('click',e=>{const x=e.target.closest('[data-open-material]');if(x)openMaterial(x.dataset.openMaterial).catch(err=>toast(err.message));});
-  window.addEventListener('resize',()=>{if(!S.home&&$('#stage'))renderScene();});window.addEventListener('beforeunload',e=>{if(!S.home&&!S.readOnly&&(S.dirty||S.fileDirty)){e.preventDefault();e.returnValue='';}});
+  window.addEventListener('resize',()=>{if(!S.home&&$('#stage'))renderScene();});
+  window.addEventListener('blur',()=>{S.space=false;cancelCanvasGesture();});
+  window.addEventListener('beforeunload',e=>{if(!S.home&&!S.readOnly&&(S.dirty||S.fileDirty)){e.preventDefault();e.returnValue='';}});
   document.addEventListener('pointerdown',e=>{if(S.popover&&!e.target.closest('#mode-popover,[data-action="align-menu"],[data-action="layout-modes"],[data-action="visibility-menu"]'))closePopover();},true);
  }
 }
@@ -6565,8 +6718,18 @@ document.addEventListener('contextmenu',e=>{
  const menu=openCanvasMenu('canvas-context',contextCommand('Переименовать лист…','pen','data-rename-footer'),e.clientX,e.clientY);
  $('[data-rename-footer]',menu).onclick=()=>{closeCanvasMenu();renameSheet(pg.id);};
 });
-function searchDialog(){modal('Найти в документе',`<input id="quick-search" placeholder="Блок, текст таблицы…" value="${esc(S.search)}"><div id="search-results" class="stack material-list" style="margin-top:14px"></div>`,'',true);
- const draw=q=>{const all=S.project.pages.flatMap((p,i)=>p.nodes.filter(n=>(n.title+' '+(n.table?.cells.flat().filter(Boolean).map(c=>c.text).join(' ')||'')).toLowerCase().includes(q.toLowerCase())).map(n=>({p,i,n})));$('#search-results').innerHTML=all.slice(0,70).map(({p,i,n})=>`<button data-result-page="${i}" data-result-node="${esc(n.id)}"><span>${richText(n.title.slice(0,150))}<small>${esc(p.title)}</small></span></button>`).join('')||'<p class="muted">Ничего не найдено.</p>';$$('[data-result-node]').forEach(b=>b.onclick=()=>{switchPage(Number(b.dataset.resultPage));S.search=q;closeModal();render();focusNode(b.dataset.resultNode);});};$('#quick-search').oninput=e=>draw(e.target.value);draw(S.search);$('#quick-search').focus();}
+function searchDialog(){
+ modal('Найти в документе',`<input id="quick-search" placeholder="Блок, № блока или текст таблицы…" value="${esc(S.search)}"><div id="search-results" class="stack material-list" style="margin-top:14px"></div>`,'',true);
+ const draw=q=>{
+  const query=q.toLowerCase(),number=Number(/^№\s*([1-9]\d*)$/.exec(q.trim())?.[1]);
+  const matches=n=>Number.isSafeInteger(number)?n.blockNumber===number:
+   (n.title+' '+(n.table?.cells.flat().filter(Boolean).map(c=>c.text).join(' ')||'')).toLowerCase().includes(query);
+  const all=S.project.pages.flatMap((p,i)=>p.nodes.filter(matches).map(n=>({p,i,n})));
+  $('#search-results').innerHTML=all.slice(0,70).map(({p,i,n})=>`<button data-result-page="${i}" data-result-node="${esc(n.id)}"><span>${richText(n.title.slice(0,150))}<small>${n.blockNumber?`№${n.blockNumber} · `:''}${esc(p.title)}</small></span></button>`).join('')||'<p class="muted">Ничего не найдено.</p>';
+  $$('[data-result-node]').forEach(b=>b.onclick=()=>{switchPage(Number(b.dataset.resultPage));S.search=q;closeModal();render();focusNode(b.dataset.resultNode);});
+ };
+ $('#quick-search').oninput=e=>draw(e.target.value);draw(S.search);$('#quick-search').focus();
+}
 async function v4Action(a){
  if(a==='align-menu'){openPopover('snap');return;}if(a==='layout-modes'){openPopover('layout');return;}
  if(a==='pages'){closePopover();return pagesDialog();}if(a==='search-dialog'){closePopover();return searchDialog();}
@@ -7054,6 +7217,10 @@ function nodeResizeHandles(n,sides){
  return sides.map(dir=>`<span class="resize node-resize node-resize-${dir}" data-resize="${esc(n.id)}" data-resize-side="${dir}"></span>`).join('');
 }
 const nodeResizeSides=['nw','n','ne','e','se','s','sw','w'];
+function blockNumberHTML(n,print){
+ if(!S.visibility.blockNumbers||print||n._ghost||!n.blockNumber)return '';
+ return `<span class="node-block-number" data-block-number="${n.blockNumber}">№${n.blockNumber}</span>`;
+}
 function labelNodeHTML(n,print,pg){
  const collapsed=!!n._labelCollapsed,hidden=n.labelMode==='hidden'&&!collapsed,frame=n.labelMode==='frame'&&!collapsed;
  const picked=!print&&S.selected.has(n.id),canEdit=!S.readOnly&&!n.editLocked&&!print&&!n._ghost;
@@ -7064,7 +7231,7 @@ function labelNodeHTML(n,print,pg){
  const ready=progress?.total?`<small class="label-readiness" title="Готовые задачи в кулисе">${progress.done} / ${progress.total} готово</small>`:'';
  const body=hidden?(canEdit?`<span class="label-invisible-handle" title="${caption}" aria-label="${caption}">${uiIcon('label')}</span>`:''):`<div class="label-caption node-label" style="text-align:${esc(n.align||'left')};font-weight:${n.bold?'700':'400'};font-style:${n.italic?'italic':'normal'};text-decoration:${n.underline?'underline':'none'}">${label(n)||'Кулиса'}${collapsed?`<small>${n.hiddenCount}</small>`:''}${ready}</div>`;
  const border=borderVariables(n),ids=!print&&!hidden&&S.visibility.sources!==false&&sourceBadgeMode(n)!=='hidden'?(n.materials||[]).filter(findMaterial):[];
- return `<div class="node label-node ${border?'styled-border':''} ${frame?'label-framed':''} ${hidden?'label-invisible':''} ${collapsed?'label-folded':''} ${picked?'selected':''}" data-node="${esc(n.id)}" style="left:${n.x}px;top:${n.y}px;width:${n.w}px;height:${n.h}px;font-size:${n.fontSize||14}px;color:${esc(n.color||'#24324a')};--label-stroke:${esc(n.stroke||'#9baed0')};${border}">${body}${ids.length?sourceBadgeHTML(n,ids,sourceBadgePosition(n)):''}${controls}${handles}</div>`;
+ return `<div class="node label-node ${border?'styled-border':''} ${frame?'label-framed':''} ${hidden?'label-invisible':''} ${collapsed?'label-folded':''} ${picked?'selected':''}" data-node="${esc(n.id)}" style="left:${n.x}px;top:${n.y}px;width:${n.w}px;height:${n.h}px;font-size:${n.fontSize||14}px;color:${esc(n.color||'#24324a')};--label-stroke:${esc(n.stroke||'#9baed0')};${border}">${body}${hidden?'':blockNumberHTML(n,print)}${ids.length?sourceBadgeHTML(n,ids,sourceBadgePosition(n)):''}${controls}${handles}</div>`;
 }
 function labelFrames(display){
  return display.nodes.filter(n=>n.type==='label'&&n.labelMode==='frame'&&!n._labelCollapsed).map(n=>{
@@ -7318,7 +7485,7 @@ function nodeHTML(n,print=false,pg=page()){
  const corner=Math.min(18,n.w/4,n.h/4),outline=custom?blockOutline(definition?.outline||n.shape,n.fill||'#fff',n.stroke||'#9aa8bf'):isDiamond?`<svg class="diamond-shape" viewBox="0 0 100 100" preserveAspectRatio="none"><polygon points="50,1 99,50 50,99 1,50" fill="${esc(n.fill||'#fff')}" stroke="${esc(n.stroke||'#9aa8bf')}" stroke-width="1.3" vector-effect="non-scaling-stroke"/></svg>`:isComment?`<svg class="comment-shape" viewBox="0 0 ${n.w} ${n.h}" preserveAspectRatio="none" aria-hidden="true"><path d="M1 1H${n.w-corner}L${n.w-1} ${corner}V${n.h-1}H1Z" fill="${esc(n.fill||'#fff')}" stroke="${esc(n.stroke||'#9aa8bf')}" stroke-width="1.3" vector-effect="non-scaling-stroke"/><path d="M${n.w-corner} 1V${corner}H${n.w-1}" fill="none" stroke="${esc(n.stroke||'#9aa8bf')}" stroke-width="1.3" vector-effect="non-scaling-stroke"/></svg>`:'';
  const animated=!print&&!n._ghost&&n.animation==='pulse'?'node-animated':'';
  const sheet=!print&&!n._ghost&&targetSheet(n),sheetLink=sheet?`<button type="button" class="node-sheet-link" ${nodeControlAttributes(n,'sheet')} data-node-sheet="${esc(sheet.id)}" aria-label="Перейти на лист ${esc(sheet.title)}" title="${nodeControlTitle(n,sheet.title)}">${uiIcon('pages')}</button>`:'';
- const h=n.h;return `<div class="node ${esc(n.type)} ${border?'styled-border':''} ${custom?'custom-block-shape':''} ${n.drawioText?'drawio-text':''} ${safe?'block-shape-with-inset':''} ${picked?'selected':''} ${badgeIds.length?'has-materials':''} ${sourcePosition?'has-floating-sources':''} ${['icons','compact'].includes(sourceBadgeMode(n))?'has-compact-sources':''} ${n.locked?'position-locked':''} ${n._ghost?'placement-node':''} ${n.anchorId?'anchored-image':''} ${animated}" data-node="${esc(n.id)}" style="${border}left:${n.x}px;top:${n.y}px;width:${n.w}px;height:${h}px;background:${custom||isDiamond?'transparent':esc(n.fill||'#fff')};border-color:${custom||isDiamond?'transparent':esc(n.stroke||'#9aa8bf')};font-size:${n.fontSize||13}px;color:${esc(n.color||'#18283f')}">${print?'':quickTableTools(n)}${outline}<div class="node-body" style="${bodyStyle}">${body}</div>${blockTextFields(n)}${attached}${badges}${handles}${toggle}${sheetLink}${print?'':rowToggleMarkup(n)}${nodeStateIcons(n,print)}${taskChip(n,print)}</div>`;
+ const h=n.h;return `<div class="node ${esc(n.type)} ${border?'styled-border':''} ${custom?'custom-block-shape':''} ${n.drawioText?'drawio-text':''} ${safe?'block-shape-with-inset':''} ${picked?'selected':''} ${badgeIds.length?'has-materials':''} ${sourcePosition?'has-floating-sources':''} ${['icons','compact'].includes(sourceBadgeMode(n))?'has-compact-sources':''} ${n.locked?'position-locked':''} ${n._ghost?'placement-node':''} ${n.anchorId?'anchored-image':''} ${animated}" data-node="${esc(n.id)}" style="${border}left:${n.x}px;top:${n.y}px;width:${n.w}px;height:${h}px;background:${custom||isDiamond?'transparent':esc(n.fill||'#fff')};border-color:${custom||isDiamond?'transparent':esc(n.stroke||'#9aa8bf')};font-size:${n.fontSize||13}px;color:${esc(n.color||'#18283f')}">${print?'':quickTableTools(n)}${outline}<div class="node-body" style="${bodyStyle}">${body}</div>${blockTextFields(n)}${attached}${badges}${handles}${toggle}${sheetLink}${print?'':rowToggleMarkup(n)}${nodeStateIcons(n,print)}${taskChip(n,print)}${blockNumberHTML(n,print)}</div>`;
 }
 function segmentGrips(e,p){
  if(S.readOnly||e.proxy||p.bus||e.style==='straight')return '';
@@ -7328,7 +7495,11 @@ function segmentGrips(e,p){
  }).join('');
 }
 function v076RenderEdges(){
- if(!S.display||!$('#edges'))return;const checked=S.dragMovement?.feedback,bundle=checked?.display===S.display&&checked.bundle?checked.bundle:C.bundleRoutes(S.display);S.bundle=bundle;
+ if(!S.display||!$('#edges'))return;
+ const preview=moveCommand?.preview||S.dragMovement?.preview,checked=preview?.movement;
+ const bundle=checked?.display===S.display&&checked.edges===preview.edges&&checked.bundle
+  ?checked.bundle:C.bundleRoutes(S.display);
+ S.bundle=bundle;
  const defs='<defs><marker id="arrowhead" markerWidth="8" markerHeight="8" refX="8" refY="4" orient="auto-start-reverse" markerUnits="strokeWidth"><path d="M0 0L8 4L0 8Z" fill="context-stroke"/></marker></defs>';
  const draw=(p,selected=false,arrow=false,dashed=false,style='orthogonal',arrowStart=false,id='',color='',width=2)=>`<path ${id?`data-edge="${esc(id)}"`:''} style="stroke-width:${width}px;${color?'stroke:'+esc(color):''}" class="edge ${selected?'selected':''} ${style==='wire'?'wire-edge':''}" d="${p.d}" ${arrow?'marker-end="url(#arrowhead)"':''} ${arrowStart?'marker-start="url(#arrowhead)"':''} ${dashed?'stroke-dasharray="6 4"':''}/>`;
  const animate=route=>route.d?`<path class="edge-animation" aria-hidden="true" d="${route.d}"/>`:'';
@@ -7669,24 +7840,66 @@ function startPortConnection(e,port){
  });
 }
 function routeInspector(e){return e.bus?'<small>Магистраль перемещается за круглый маркер. Отдельную ветвь сначала выведите из гребёнки.</small>':`<small>Щёлкните участок линии, затем Delete — убрать изгиб. Квадратный маркер перемещает участок.</small><div class="property-actions">${command('route-clear','undo','Сбросить весь ручной маршрут','Автоматический маршрут')}</div>`;}
-function stopPlacement(){if(S.placement?.url)URL.revokeObjectURL(S.placement.url);S.placement=null;$('#placement-preview')?.remove();if($('#stage'))$('#stage').style.cursor='default';}
+let pendingImageSelection=null;
+function stopPlacement(){
+ pendingImageSelection=null;
+ if(S.placement?.url)URL.revokeObjectURL(S.placement.url);
+ S.placement=null;$('#placement-preview')?.remove();if($('#stage'))$('#stage').style.cursor='default';
+}
 function showPlacement(e){if(!S.placement||!$('#world'))return;const p=worldPoint(e),n={...S.placement.node,x:p.x,y:p.y,_ghost:true};S.placement.point=p;let el=$('#placement-preview');if(!el){el=document.createElement('div');el.id='placement-preview';$('#world').append(el);}el.innerHTML=nodeHTML(n,false);if(S.placement.url){const img=el.querySelector('img.photo');if(img)img.src=S.placement.url;}}
 function startPlacement(node,file=null){stopPlacement();S.tool=node.type;S.pendingPort=null;S.addingBus=S.addingBusPair=null;S.placement={node,file,url:file?URL.createObjectURL(file):null};renderTools();$('#stage').style.cursor='crosshair';$('#stage').onpointermove=showPlacement;$('#stage').onpointerleave=()=>{if($('#placement-preview'))$('#placement-preview').innerHTML='';};}
 async function v074SetTool(t){
  if(S.readOnly&&!['select','pan'].includes(t))return;
  stopPlacement();if(['block','decision','text','table','note','label'].includes(t)){const n=makeNode(t,0,0);if(t==='decision'){n.w=160;n.h=110;}startPlacement(n);return;}
- if(t==='image'){const fs=await pickFiles('image/*',false);if(!fs.length)return;const img=new Image(),url=URL.createObjectURL(fs[0]);img.src=url;try{await img.decode();}catch{}URL.revokeObjectURL(url);const n=makeNode('image',0,0);n.w=Math.min(250,img.naturalWidth||200);n.h=n.w*(img.naturalHeight||200)/(img.naturalWidth||200);startPlacement(n,fs[0]);return;}
+ if(t==='image'){
+  const request=pendingImageSelection=operationContext();
+  try{
+   const [file]=await pickFiles('image/*',false);
+   if(!file||pendingImageSelection!==request||!contextCurrent(request,true))return;
+   const image=new Image(),url=URL.createObjectURL(file);
+   image.src=url;
+   try{await image.decode();}catch{}finally{URL.revokeObjectURL(url);}
+   if(pendingImageSelection!==request||!contextCurrent(request,true))return;
+   const n=makeNode('image',0,0);n.w=Math.min(250,image.naturalWidth||200);n.h=n.w*(image.naturalHeight||200)/(image.naturalWidth||200);
+   startPlacement(n,file);
+  }finally{if(pendingImageSelection===request)pendingImageSelection=null;}
+  return;
+ }
  if(t==='emoji'){emojiPicker(g=>{const n=makeNode('text',0,0);n.title=g;n.w=100;n.h=100;n.fontSize=54;startPlacement(n);});return;}
  return v4SetTool(t);
 }
 function addNode(type,point){if(!point)return setTool(type);if(S.readOnly)return;
  change(()=>{const n=makeNode(type,point.x,point.y);page().nodes.push(n);S.selected=new Set([n.id]);S.selectedEdge=S.selectedBus=null;S.selectedEdges.clear();S.tool='select';});
 }
-async function placePending(point){const place=S.placement;if(!place||S.readOnly)return;stopPlacement();let material;if(place.file)material=await uploadFile(place.file);change(()=>{const n={...place.node,id:C.uid('node'),x:point.x,y:point.y};if(material){n.title=material.title;n.imageMaterial=material.id;n.fill=n.stroke='transparent';}page().nodes.push(n);S.selected=new Set([n.id]);S.selectedEdge=S.selectedBus=null;S.selectedEdges.clear();S.tool='select';});}
-async function insertImages(files,point){if(!point){if(files.length)startPlacement(makeNode('image',0,0),files[0]);return;}for(let i=0;i<files.length;i++){const m=await uploadFile(files[i]);change(()=>{const n=makeNode('image',point.x+i*24,point.y+i*24);n.title=m.title;n.imageMaterial=m.id;n.w=200;n.h=160;n.fill=n.stroke='transparent';page().nodes.push(n);S.selected=new Set([n.id]);});}}
+async function placePending(point){
+ const place=S.placement;if(!place||S.readOnly)return;
+ const ctx=operationContext(),target=page(),tool=S.tool;
+ stopPlacement();
+ const material=place.file?await uploadFile(place.file):null;
+ if(!contextCurrent(ctx)||!S.project.pages.includes(target))return;
+ const node={...place.node,id:C.uid('node'),x:point.x,y:point.y};
+ if(material)Object.assign(node,{title:material.title,imageMaterial:material.id,fill:'transparent',stroke:'transparent'});
+ change(()=>{
+  target.nodes.push(node);
+  if(page()!==target||S.tool!==tool||S.placement)return;
+  S.selected=new Set([node.id]);S.selectedEdge=S.selectedBus=null;S.selectedEdges.clear();S.tool='select';
+ });
+}
+async function insertImages(files,point){
+ if(!point){if(files.length)startPlacement(makeNode('image',0,0),files[0]);return;}
+ const ctx=operationContext(),target=page();
+ for(const [index,file] of files.entries()){
+  if(!contextCurrent(ctx)||!S.project.pages.includes(target))return;
+  const material=await uploadFile(file);
+  if(!contextCurrent(ctx)||!S.project.pages.includes(target))return;
+  const node=makeNode('image',point.x+index*24,point.y+index*24);
+  Object.assign(node,{title:material.title,imageMaterial:material.id,w:200,h:160,fill:'transparent',stroke:'transparent'});
+  change(()=>{target.nodes.push(node);if(page()===target)S.selected=new Set([node.id]);});
+ }
+}
 function movementMessage(plan){return 'В цепочке есть зафиксированный блок: '+plan.locked.map(id=>page().nodes.find(n=>n.id===id)?.title).join(', ')+'. Снимите фиксацию перед переносом цепочки.';}
 function movementView(){return {folds:new Set(collapsed()),compact:S.compact,folded:new Set(S.folded),options:{collapsedRows:new Set(collapsedRows()),tableClassViews:S.tableClassViews,labelScope:currentLabelScope()?.id},strict:true};}
-function applyMovement(pg,base,ids,dx,dy){const driver=[...S.selected].find(id=>ids.has(id)),prepared=S.dragMovement?.base===base?S.dragMovement.plan:C.prepareMove(base,ids,driver,S.display,movementView()),moved=C.moveNodes(base,ids,dx,dy,driver,prepared);pg.nodes=moved.nodes;pg.edges=moved.edges;pg.buses=moved.buses;return moved.movement;}
+function applyMovedGeometry(page,preview){page.nodes=preview.nodes;page.edges=preview.edges;page.buses=preview.buses;}
 
 const moveScopes={selection:'Только выделенное',neighbors:'С соседями',chain:'Вся цепочка'};
 let moveCommand=null;
@@ -7751,7 +7964,7 @@ function dragMoveCommand(e,current){
 function commitMoveCommand(current,next,delta){
  const {page:base}=current,feedback=next.movement;
  stopMoveCommand();
- if((delta.x||delta.y)&&feedback.fraction>0)change(()=>{base.nodes=next.nodes;base.edges=next.edges;base.buses=next.buses;});
+ if((delta.x||delta.y)&&feedback.fraction>0)change(()=>applyMovedGeometry(base,next));
  else renderScene();
  if(feedback.limited)toast(feedback.reason);
 }
@@ -7808,6 +8021,59 @@ function startTableResize(e,node,shown,dimensions){
   change(()=>Object.assign(node,result));
  });
 }
+function dragConnectionRoute(e,edge,routeAt,limitMessage){
+ const initial=S.display,issues=new Set(C.geometryConflicts(initial,true)),ctx=operationContext(),version=S.editVersion;
+ const current=()=>contextCurrent(ctx,true)&&S.editVersion===version&&page().edges.includes(edge);
+ let route,limited=false;
+ startDrag(e,event=>{
+  if(!current())return;
+  const candidate=routeAt(event,!!route);
+  if(candidate===null){limited=true;return;}
+  if(!candidate)return;
+  limited=!C.routeEditAllowed(initial,edge.id,candidate,issues);
+  if(limited)return;
+  route=candidate;
+  S.display={...initial,edges:initial.edges.map(shown=>shown.id===edge.id?candidate:shown)};
+  renderEdges();
+ },event=>{
+  const commit=event.type==='pointerup'&&current();
+  if(route){
+   suppressCanvasControlClick=e.pointerId;
+   if(commit)change(()=>copyRoute(edge,route));
+   else if(!S.home)renderScene();
+  }
+  if(limited&&commit)toast(limitMessage);
+ });
+}
+function dragBusHandle(e,bus,start){
+ const initial=S.display,route=S.bundle.buses.find(b=>b.id===bus.id);
+ if(!route||bus.editLocked)return;
+ const free=route.mode==='free',field=free?'axis':'offset',axis=route.vertical?'x':'y';
+ const origin=free?route.axis:Math.abs(route.axis-route.anchor[axis]);
+ const direction=!free&&['left','top'].includes(route.anchor.side)?-1:1;
+ const issues=free?new Set(C.busGeometryConflicts(initial,bus.id)):null,ctx=operationContext(),version=S.editVersion;
+ const current=()=>contextCurrent(ctx,true)&&S.editVersion===version&&page().buses.includes(bus);
+ let position,limited=false;
+ e.preventDefault();
+ startDrag(e,event=>{
+  if(!current())return;
+  const delta=worldPoint(event)[axis]-start[axis];
+  if(position===undefined&&Math.abs(delta)*S.view.z<3)return;
+  limited=free&&!C.busEditAllowed(initial,bus.id,origin+delta,issues);
+  if(limited)return;
+  position=free?origin+delta:Math.max(24,origin+direction*delta);
+  S.display={...initial,buses:initial.buses.map(shown=>shown.id===bus.id?{...shown,[field]:position}:shown)};
+  renderEdges();
+ },event=>{
+  const commit=event.type==='pointerup'&&current();
+  if(position!==undefined){
+   suppressCanvasControlClick=e.pointerId;
+   if(commit&&position!==origin)change(()=>{bus[field]=position;});
+   else if(!S.home)renderScene();
+  }
+  if(limited&&commit)toast('Общая линия остановлена у блока или другой связи.');
+ });
+}
 function v074OnPointerDown(e,moveSelection=false){
  if(S.home)return;const target=e.target,wp=worldPoint(e);if(e.button===2)return;if(S.readOnly&&e.button===0&&!S.space&&target.closest('[data-edge]')){e.preventDefault();const id=target.closest('[data-edge]').dataset.edge;S.selected.clear();S.selectedBus=null;if(e.shiftKey){if(S.selectedEdges.has(id))S.selectedEdges.delete(id);else S.selectedEdges.add(id);}else S.selectedEdges=new Set([id]);S.selectedEdge=S.selectedEdges.size===1?[...S.selectedEdges][0]:null;renderEdges();renderInspector();return;}if(handleQuickPointer(e))return;
  if(S.placement&&e.button===0&&!S.space){e.preventDefault();placePending(wp).catch(err=>toast(err.message));return;}
@@ -7828,6 +8094,7 @@ function v074OnPointerDown(e,moveSelection=false){
    dimensions={x:n.x+x-baseX,y:n.y+y-baseY,w:width,h:height};
    Object.assign(d,{x,y,w:width,h:height});
    Object.assign(el.style,{left:x+'px',top:y+'px',width:width+'px',height:height+'px'});
+   nodeMarkup.delete(el);
    if(n.type==='label')renderLabelFrameGeometry(d);
    for(const p of C.nodeOutline(d)?C.ports(d):ports){
     const port=portEls.find(el=>el.dataset.port===p.id);if(port){port.style.left=p.x*width+'px';port.style.top=p.y*height+'px';}
@@ -7841,14 +8108,50 @@ function v074OnPointerDown(e,moveSelection=false){
  }
 
  const segment=target.closest('[data-segment-edge]');if(segment&&!S.readOnly){
-  e.preventDefault();const edge=page().edges.find(x=>x.id===segment.dataset.segmentEdge),shown=S.display.edges.find(x=>x.id===edge.id),ns=new Map(S.display.nodes.map(n=>[n.id,n])),original=C.clone(shown),i=+segment.dataset.segmentIndex,visible=C.clone(S.bundle.routes.get(edge.id)),seg=C.routeSegments(visible)[i],initial={...S.display,edges:S.display.edges.map(C.clone)},issues=new Set(C.geometryConflicts(initial,true));
-  S.selected.clear();S.selectedEdge=edge.id;S.selectedEdges=new Set([edge.id]);S.selectedBus=null;S.selectedSegment={edge:edge.id,index:i};renderEdges();renderInspector();if(seg.terminal)return;
-  let moved=false,limited=false;startDrag(e,ev=>{const pt=worldPoint(ev),delta=seg.vertical?pt.x-wp.x:pt.y-wp.y;if(!moved&&Math.abs(delta)*S.view.z<3)return;const out=C.moveVisibleSegment(original,ns,i,delta,visible);limited=out===original||!C.routeEditAllowed(initial,edge.id,out,issues);if(limited)return;if(!moved){checkpoint();moved=true;}for(const obj of [edge,shown])copyRoute(obj,out);renderEdges();},()=>{if(moved){changed();renderInspector();}if(limited)toast('Участок остановлен: связь не должна проходить через блок или пересекать другую ветвь.');});return;
+  e.preventDefault();
+  const edge=page().edges.find(x=>x.id===segment.dataset.segmentEdge),visible=edge&&S.bundle.routes.get(edge.id);
+  if(!visible||edge.editLocked)return;
+  const i=+segment.dataset.segmentIndex,seg=C.routeSegments(visible)[i];
+  if(!seg)return;
+  const shown=S.display.edges.find(x=>x.id===edge.id),nodes=new Map(S.display.nodes.map(n=>[n.id,n]));
+  S.selected.clear();S.selectedEdge=edge.id;S.selectedEdges=new Set([edge.id]);S.selectedBus=null;S.selectedSegment={edge:edge.id,index:i};
+  renderEdges();renderInspector();
+  if(seg.terminal)return;
+  dragConnectionRoute(e,edge,(event,moving)=>{
+   const point=worldPoint(event),delta=seg.vertical?point.x-wp.x:point.y-wp.y;
+   if(!moving&&Math.abs(delta)*S.view.z<3)return;
+   const candidate=C.moveVisibleSegment(shown,nodes,i,delta,visible);
+   return candidate===shown?null:candidate;
+  },'Участок остановлен: связь не должна проходить через блок или пересекать другую ветвь.');
+  return;
  }
  if(!target.closest('[data-route-index]'))S.selectedSegment=null;
- const busGrip=target.closest('[data-bus-handle]');if(busGrip&&!S.readOnly){const b=page().buses.find(b=>b.id===busGrip.dataset.busHandle);if(b?.mode==='free'){e.preventDefault();const route=S.bundle.buses.find(x=>x.id===b.id),axis=route.axis,initial={...S.display,buses:S.display.buses.map(C.clone)},issues=new Set(C.busGeometryConflicts(initial,b.id));let moved=false,limited=false;startDrag(e,ev=>{const pt=worldPoint(ev),delta=route.vertical?pt.x-wp.x:pt.y-wp.y;if(!moved&&Math.abs(delta)*S.view.z<3)return;limited=!C.busEditAllowed(initial,b.id,axis+delta,issues);if(limited)return;if(!moved){checkpoint();moved=true;}b.axis=axis+delta;renderEdges();},()=>{if(moved){changed();renderInspector();}if(limited)toast('Общая линия остановлена у блока или другой связи.');});return;}}
- const obj=target.closest('.icon-object');if(obj&&e.button===0&&!S.readOnly&&(S.selected.has(obj.dataset.iconNode)||S.iconEdit)){e.preventDefault();e.stopPropagation();const n=page().nodes.find(n=>n.id===obj.dataset.iconNode);S.selected=new Set([n.id]);S.selectedIcon=+obj.dataset.iconIndex;S.iconEdit=true;const ic=n.icons[S.selectedIcon];if(!ic)return;S.selectedEdge=S.selectedBus=S.selectedDrawing=null;S.selectedDrawings?.clear();S.selectedBuses?.clear();S.selectedEdges.clear();const origin={x:ic.x??0,y:ic.y??0,w:ic.w||36,h:ic.h||ic.w||36},resize=!!target.closest('[data-icon-resize]');let moved=false;
-  startDrag(e,ev=>{const p=worldPoint(ev);let dx=p.x-wp.x,dy=p.y-wp.y;if(!moved&&Math.hypot(dx,dy)*S.view.z<3)return;if(!moved){checkpoint();moved=true;}if(resize){ic.w=Math.max(8,origin.w+dx);ic.h=ev.shiftKey?ic.w*origin.h/origin.w:Math.max(8,origin.h+dy);obj.style.width=ic.w+'px';obj.style.height=ic.h+'px';}else{if(ev.shiftKey){if(Math.abs(dx)>=Math.abs(dy))dy=0;else dx=0;}ic.x=origin.x+dx;ic.y=origin.y+dy;obj.style.left=ic.x+'px';obj.style.top=ic.y+'px';}},()=>{if(moved)changed();renderInspector();renderScene();});return;
+ const obj=target.closest('.icon-object');if(obj&&e.button===0&&!S.readOnly&&(S.selected.has(obj.dataset.iconNode)||S.iconEdit)){
+  e.preventDefault();e.stopPropagation();
+  const n=page().nodes.find(n=>n.id===obj.dataset.iconNode),icon=n?.icons[+obj.dataset.iconIndex];
+  if(!icon||n.editLocked)return;
+  S.selected=new Set([n.id]);S.selectedIcon=+obj.dataset.iconIndex;S.iconEdit=true;
+  S.selectedEdge=S.selectedBus=S.selectedDrawing=null;S.selectedDrawings?.clear();S.selectedBuses?.clear();S.selectedEdges.clear();
+  const origin={x:icon.x??0,y:icon.y??0,w:icon.w||36,h:icon.h||icon.w||36},resize=!!target.closest('[data-icon-resize]');
+  const ctx=operationContext(),version=S.editVersion,style=obj.getAttribute('style');
+  let geometry;
+  startDrag(e,event=>{
+   if(!contextCurrent(ctx,true)||S.editVersion!==version)return;
+   const point=worldPoint(event);let dx=point.x-wp.x,dy=point.y-wp.y;
+   if(!geometry&&Math.hypot(dx,dy)*S.view.z<3)return;
+   if(resize){
+    const w=Math.max(8,origin.w+dx),h=event.shiftKey?w*origin.h/origin.w:Math.max(8,origin.h+dy);
+    geometry={w,h};obj.style.width=w+'px';obj.style.height=h+'px';
+   }else{
+    if(event.shiftKey){if(Math.abs(dx)>=Math.abs(dy))dy=0;else dx=0;}
+    const x=origin.x+dx,y=origin.y+dy;
+    geometry={x,y};obj.style.left=x+'px';obj.style.top=y+'px';
+   }
+  },event=>{
+   if(style===null)obj.removeAttribute('style');else obj.setAttribute('style',style);
+   if(geometry&&event.type==='pointerup'&&contextCurrent(ctx,true)&&S.editVersion===version)change(()=>Object.assign(icon,geometry));
+   else if(!S.home){renderInspector();renderScene();}
+  });return;
  }
  if(target.closest('button,a,[data-port],[data-resize],[data-route-index],[data-bus-handle],.material-badges,[data-open-material],[data-node-material]')||S.tool!=='select'&&!moveSelection||e.button!==0)return v4OnPointerDown(e);
  const nd=target.closest('[data-node]');if(!nd)return v4OnPointerDown(e);
@@ -7856,13 +8159,45 @@ function v074OnPointerDown(e,moveSelection=false){
  if(e.shiftKey)S.selected.add(id);else if(!was)S.selected=new Set([id]);S.selectedEdges.clear();S.selectedEdge=S.selectedBus=S.selectedDrawing=null;S.selectedDrawings?.clear();S.selectedBuses?.clear();
  for(const el of $$('#nodes .node'))el.classList.toggle('selected',S.selected.has(el.dataset.node));renderInspector();
  if(S.readOnly||n.locked||n.editLocked)return;const plan=C.dragPlan(page(),S.selected,collapsed(),{...S.editModes,collapsedRows:collapsedRows()});if(plan.locked.length){toast(movementMessage(plan));return;}
- e.preventDefault();let moved=false,base,visual,axis=null;
- startDrag(e,ev=>{const pt=worldPoint(ev);let dx=pt.x-wp.x,dy=pt.y-wp.y;if(!moved&&Math.hypot(dx,dy)*S.view.z<4)return;
-  if(!moved){checkpoint();moved=true;visual=structuredClone(S.display.nodes);base=C.clone(page());S.dragMoving=plan.ids;S.dragOrigin=visual;S.dragMovement={base,plan:C.prepareMove(base,plan.ids,id,S.display,movementView())};}
-  if(ev.shiftKey||S.editModes.ortho){axis=axis||(Math.abs(dx)>=Math.abs(dy)?'x':'y');if(axis==='x')dy=0;else dx=0;}else axis=null;
-  const snap=C.snapConnectedMove(visual,S.display.edges,plan.ids,id,dx,dy,S.view.z,ev.altKey?{}:S.editModes,axis);dx=snap.dx;dy=snap.dy;S.guides=snap.guides;S.dragMovement.feedback=applyMovement(page(),base,plan.ids,dx,dy);previewStraightRoutes(base,snap.straightEdges||[]);
-  renderScene();highlightMoving();
- },()=>{const feedback=S.dragMovement?.feedback;S.guides=[];S.dragMoving=null;S.dragOrigin=null;S.dragMovement=null;if(moved){changed();render();if(feedback?.limited)toast(feedback.reason);}else if(e.shiftKey&&was){S.selected.delete(id);renderScene();renderInspector();}});
+ e.preventDefault();startBlockDrag(e,wp,id,plan.ids,was);
+}
+function startBlockDrag(e,start,id,ids,wasSelected){
+ const pg=page(),ctx=operationContext(),version=S.editVersion,display=S.display;
+ const drag={page:pg,version,preview:null};
+ const current=()=>contextCurrent(ctx,true)&&page()===pg&&S.editVersion===version;
+ let prepared,axis=null,delta;
+ startDrag(e,event=>{
+  if(!current())return;
+  const point=worldPoint(event);let dx=point.x-start.x,dy=point.y-start.y;
+  if(!prepared&&Math.hypot(dx,dy)*S.view.z<4)return;
+  if(!prepared){
+   prepared=C.prepareMove(pg,ids,id,display,movementView());
+   S.dragMoving=ids;S.dragMovement=drag;
+  }
+  if(event.shiftKey||S.editModes.ortho){axis||=Math.abs(dx)>=Math.abs(dy)?'x':'y';if(axis==='x')dy=0;else dx=0;}else axis=null;
+  const snap=C.snapConnectedMove(display.nodes,display.edges,ids,id,dx,dy,S.view.z,event.altKey?{}:S.editModes,axis);
+  delta=snap;S.guides=snap.guides;
+  const next=C.moveNodes(pg,ids,snap.dx,snap.dy,id,prepared);
+  if(snap.straightEdges?.length){
+   const straight=new Set(snap.straightEdges);
+   next.edges=next.edges.map(edge=>{
+    if(straight.has(edge.id))copyRoute(edge,{});
+    return edge;
+   });
+  }
+  drag.preview=next;renderScene();highlightMoving();
+ },event=>{
+  S.guides=[];S.dragMoving=null;S.dragMovement=null;
+  for(const el of $$('#nodes .chain-moving'))el.classList.remove('chain-moving');
+  if(!current()||event.type!=='pointerup'){if(prepared&&!S.home)renderScene();return;}
+  if(prepared){
+   const {preview}=drag,feedback=preview.movement;
+   suppressCanvasControlClick=e.pointerId;
+   if((delta.dx||delta.dy)&&feedback.fraction>0)change(()=>applyMovedGeometry(pg,preview));
+   else renderScene();
+   if(feedback.limited)toast(feedback.reason);
+  }else if(e.shiftKey&&wasSelected){S.selected.delete(id);renderScene();renderInspector();}
+ });
 }
 function nudge(key,step){if(S.readOnly||!S.selected.size)return;const dx=key==='ArrowLeft'?-step:key==='ArrowRight'?step:0,dy=key==='ArrowUp'?-step:key==='ArrowDown'?step:0;
  const current=activeMoveCommand();
@@ -7872,7 +8207,10 @@ function nudge(key,step){if(S.readOnly||!S.selected.size)return;const dx=key==='
   return commitMoveCommand(current,C.moveNodes(base,ids,dx,dy,driver,prepared),{x:dx,y:dy});
  }
  const plan=C.dragPlan(page(),S.selected,collapsed(),{...S.editModes,collapsedRows:collapsedRows()});if(plan.locked.length)return toast(movementMessage(plan));
- let feedback;change(()=>{const base=C.clone(page());feedback=applyMovement(page(),base,plan.ids,dx,dy);});if(feedback?.limited)toast(feedback.reason);
+ const pg=page(),driver=[...S.selected].find(id=>plan.ids.has(id)),prepared=C.prepareMove(pg,plan.ids,driver,S.display,movementView());
+ const preview=C.moveNodes(pg,plan.ids,dx,dy,driver,prepared);
+ if(preview.movement.fraction>0)change(()=>applyMovedGeometry(pg,preview));
+ if(preview.movement.limited)toast(preview.movement.reason);
 }
 function v074OnDoubleClick(e){const cell=e.target.closest('[data-table-cell]');if(cell&&!e.target.closest('button,a')){e.preventDefault();beginQuickEdit(cell,e);return;}const icon=e.target.closest('.icon-object');if(icon){S.selected=new Set([icon.dataset.iconNode]);S.selectedIcon=+icon.dataset.iconIndex;S.iconEdit=true;render();return;}
  const segment=e.target.closest('[data-segment-edge]');if(segment){if(!S.readOnly)deleteSegment(segment.dataset.segmentEdge,+segment.dataset.segmentIndex);return;}return v4OnDoubleClick(e);
@@ -8900,7 +9238,6 @@ function edgeLabelHTML(edge,route,source,prefix='canvas-edge',symbols){
 }
 function labelSegmentControl(e){const route=S.bundle?.routes.get(e.id);return route?`<label class="field label-segment-field">Участок<select id="edge-label-segment" ${e.labelCentered===false?'disabled':''}><option value="auto">Автоматически</option>${C.routeSegments(route).map(s=>`<option value="${s.index}" ${e.labelSegment===s.index?'selected':''}>${s.index+1} · ${s.vertical?'вертикальный':'горизонтальный'}</option>`).join('')}</select></label>`:'';}
 function copyRoute(to,from){for(const key of ['manualRoute','manualRouteMode','waypoints'])if(from[key]!==undefined)to[key]=C.clone(from[key]);else delete to[key];}
-function previewStraightRoutes(base,ids){const now=new Set(ids),previous=S.snappedRoutes||new Set();for(const id of new Set([...now,...previous])){const original=base.edges.find(e=>e.id===id);if(!original)continue;for(const edge of [page().edges.find(e=>e.id===id),S.display.edges.find(e=>e.id===id)].filter(Boolean))copyRoute(edge,now.has(id)?{}:original);}S.snappedRoutes=now;}
 function alignConnection(){
  if(S.readOnly||!S.selectedEdge)return;const edge=page().edges.find(e=>e.id===S.selectedEdge),ns=new Map(S.display.nodes.map(n=>[n.id,n]));if(!edge||edge.bus)return;
  const a=C.endpoint(ns.get(edge.source),edge.sourcePort,'right'),b=C.endpoint(ns.get(edge.target),edge.targetPort,'left'),axis=C.connectionAxis(a,b);if(!axis)return toast('Для прямой связи выберите встречные порты: слева/справа или сверху/снизу.');
@@ -8971,13 +9308,40 @@ function internalSelectorHTML(prefix,m={}){const pid=m.target?.pageId||m.url?.sp
 function bindInternalSelector(prefix,m={}){const update=()=>{const pg=S.project.pages.find(p=>p.id===$('#'+prefix+'-page').value);$('#'+prefix+'-node').innerHTML='<option value="">Весь лист</option>'+pg.nodes.map(n=>`<option value="${esc(n.id)}" ${m.target?.nodeId===n.id?'selected':''}>${esc(n.title||typeLabels[n.type])}</option>`).join('');};$('#'+prefix+'-page').onchange=update;update();}
 function internalSelection(prefix){const pageId=$('#'+prefix+'-page').value,nodeId=$('#'+prefix+'-node').value,pg=S.project.pages.find(p=>p.id===pageId),n=pg.nodes.find(n=>n.id===nodeId);return {id:C.uid('m'),kind:n?'node':'page',target:{pageId,...(n?{nodeId:n.id}:{})},title:n?.title||pg.title,...(!n?{url:'data:page/id,'+pageId}:{}),version:1};}
 function jumpToNode(target){const hit=C.internalTarget(S.project,{kind:'node',target});if(!hit)return toast('Блок внутренней ссылки удалён или отсутствует');if(hit.node.type==='label'&&C.labelMemberIds(hit.page,hit.node.id).size)return openLabelScope(hit.page,hit.node);closeModal();closeFilePopover();switchPage(S.project.pages.indexOf(hit.page));focusNode(hit.node.id);const el=$(`#nodes [data-node="${CSS.escape(hit.node.id)}"]`);el?.classList.add('internal-target-flash');setTimeout(()=>el?.classList.remove('internal-target-flash'),3000);return hit;}
-async function openRecentDocument(key){const openToken=++documentOpenVersion,r=recentDocuments.find(r=>r.key===key);if(r?.server)return openServerDocument({openToken});const draft=await dbGet('document:'+key),handle=await dbGet('handle:'+key);if(draft&&(r?.fileDirty||!handle)){await activateDocument(draft,{name:r?.name||'',key,fileDirty:!!r?.fileDirty,openToken});return;}try{if(handle){if(await handle.queryPermission({mode:'read'})!=='granted'&&await handle.requestPermission({mode:'read'})!=='granted')return;return await openDocumentFile(await handle.getFile(),handle,{key,openToken});}}catch(e){if(!draft)throw e;toast('Исходный файл недоступен. Открыта последняя сохранённая копия.');}if(draft){await activateDocument(draft,{name:r?.name||'',key,fileDirty:true,openToken});}else return openDocumentPicker();}
+async function openRecentDocument(key){
+ const openToken=++documentOpenVersion,record=recentDocuments.find(r=>r.key===key);
+ if(record?.server)return openServerDocument({openToken});
+ const draft=await dbGet('document:'+key),handle=await dbGet('handle:'+key);
+ const options={name:record?.name||'',key,editableHTML:!!record?.editableHTML,browserURL:record?.browserURL||'',openToken};
+ if(draft&&(record?.fileDirty||!handle))return activateDocument(draft,{...options,fileDirty:!!record?.fileDirty});
+ if(handle){
+  try{
+   if(await handle.queryPermission({mode:'read'})!=='granted'&&await handle.requestPermission({mode:'read'})!=='granted')return;
+   return await openDocumentFile(await handle.getFile(),handle,{key,openToken});
+  }catch(error){
+   if(!draft)throw error;
+   toast('Исходный файл недоступен. Открыта последняя сохранённая копия.');
+  }
+ }
+ if(draft)return activateDocument(draft,{...options,fileDirty:true});
+ return openDocumentPicker();
+}
 
 /* 0.7.4: state marks, source removal and compact document commands. */
 Object.assign(UI_ICONS,{pdf:'<path d="M6 3h8l4 4v14H6zM14 3v5h4M9 12h6m-6 4h6"/>',group:'<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/><path d="M10 6h7v8M6 10v7h8"/>',visibility:'<path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/>',home:'<path d="m3 10 9-7 9 7v11H3zM9 21v-8h6v8"/>',closeProject:'<path d="M10 4H4v16h6m4-12 4 4-4 4m-5-4h12"/>',resizeWindow:'<path d="m9 21 12-12m-6 12 6-6"/>',download:'<path d="M12 3v12m-4-4 4 4 4-4M4 17v4h16v-4"/>',data:'<path d="m8 5-5 7 5 7m8-14 5 7-5 7m-5-15-2 16"/>',rename:'<path d="m16 3 5 5-12 12H4v-5zM13 6l5 5"/>'});
 function nodeStateIcons(n,print=false){if(print||n._ghost||!S.visibility.status)return '';const marks=[],labels=[];if(n.editLocked&&S.visibility.protection){labels.push('Защита от правки');marks.push(`<span class="protection-badge" aria-hidden="true" title="Защита от ручной правки">${uiIcon('protection')}</span>`);}if(n.locked&&S.visibility.lock){labels.push('Фиксация координат');marks.push(`<span class="node-lock" aria-hidden="true" title="Фиксация координат">${uiIcon('lock')}</span>`);}if(n.relativeLock&&S.visibility.relative){labels.push('Перенос продолжения');marks.push(`<span class="relative-badge" aria-hidden="true" title="Последующие блоки перемещаются вместе с этим блоком">${uiIcon('relative')}</span>`);}return marks.length?`<button type="button" class="node-state-icons status-capsule" ${nodeControlAttributes(n,'status')} data-node-status="${esc(n.id)}" aria-controls="node-status-popover" aria-expanded="false" aria-label="Статусы: ${esc(n.title)} · ${labels.join(', ')}" title="${nodeControlTitle(n,labels.join(' · ')+'. Нажмите для подробностей')}">${marks.join('')}</button>`:'';}
-function visibilityPopover(){const el=$('#mode-popover');el.hidden=false;el.className='mode-popover visibility-popover';el.innerHTML=`<h3>${uiIcon('visibility')}Видимость</h3>${`<label class="mode-option"><input id="visibility-status" type="checkbox" ${S.visibility.status?'checked':''}><span><strong>Значки состояния блока</strong><small>Показать или скрыть всю полоску значков</small></span></label><div class="visibility-details"><label class="mode-option"><input id="visibility-lock" type="checkbox" ${S.visibility.lock?'checked':''} ${!S.visibility.status?'disabled':''}><span>Фиксация блока</span></label><label class="mode-option"><input id="visibility-relative" type="checkbox" ${S.visibility.relative?'checked':''} ${!S.visibility.status?'disabled':''}><span>Относительное положение</span></label><label class="mode-option"><input id="visibility-protection" type="checkbox" ${S.visibility.protection?'checked':''} ${!S.visibility.status?'disabled':''}><span>Защита от правки</span></label></div>`}<label class="mode-option"><input id="visibility-sources" type="checkbox" ${S.visibility.sources!==false?'checked':''}><span>Плашки источников</span></label><label class="mode-option"><input id="visibility-icons" type="checkbox" ${S.visibility.icons?'checked':''}><span><strong>Иконки внутри блоков</strong><small>Рисунки и значки, добавленные к блоку</small></span></label>`;}
-async function closeProject(){commitActiveEditors();if(S.dirty&&!S.readOnly)await save();if(S.readOnly)await saveReaderRows().catch(()=>{});closePopover();stopPlacement();resetConnectionCommand();S.selected.clear();S.selectedEdges.clear();S.selectedEdge=S.selectedBus=S.selectedDrawing=null;S.selectedDrawings?.clear();S.selectedBuses?.clear();await home();toast('Проект закрыт. Последняя правка сохранена в браузере; HTML обновляется командой «Сохранить».',6500);}
+function visibilityPopover(){const el=$('#mode-popover');el.hidden=false;el.className='mode-popover visibility-popover';el.innerHTML=`<h3>${uiIcon('visibility')}Видимость</h3>${`<label class="mode-option"><input id="visibility-status" type="checkbox" ${S.visibility.status?'checked':''}><span><strong>Значки состояния блока</strong><small>Показать или скрыть всю полоску значков</small></span></label><div class="visibility-details"><label class="mode-option"><input id="visibility-lock" type="checkbox" ${S.visibility.lock?'checked':''} ${!S.visibility.status?'disabled':''}><span>Фиксация блока</span></label><label class="mode-option"><input id="visibility-relative" type="checkbox" ${S.visibility.relative?'checked':''} ${!S.visibility.status?'disabled':''}><span>Относительное положение</span></label><label class="mode-option"><input id="visibility-protection" type="checkbox" ${S.visibility.protection?'checked':''} ${!S.visibility.status?'disabled':''}><span>Защита от правки</span></label></div>`}<label class="mode-option"><input id="visibility-sources" type="checkbox" ${S.visibility.sources!==false?'checked':''}><span>Плашки источников</span></label><label class="mode-option"><input id="visibility-blockNumbers" type="checkbox" ${S.visibility.blockNumbers?'checked':''}><span>Номера блоков</span></label><label class="mode-option"><input id="visibility-icons" type="checkbox" ${S.visibility.icons?'checked':''}><span><strong>Иконки внутри блоков</strong><small>Рисунки и значки, добавленные к блоку</small></span></label>`;}
+async function closeProject(){
+ const doc=DOC,version=documentOpenVersion;
+ stopMoveCommand();cancelCanvasGesture();commitActiveEditors();
+ if(S.dirty&&!S.readOnly)await save();
+ if(S.readOnly)await saveReaderRows().catch(()=>{});
+ if(DOC!==doc||version!==documentOpenVersion)return;
+ closePopover();stopPlacement();resetConnectionCommand();
+ S.selected.clear();S.selectedEdges.clear();S.selectedEdge=S.selectedBus=S.selectedDrawing=null;S.selectedDrawings?.clear();S.selectedBuses?.clear();
+ await home();
+ if(S.home&&DOC===doc)toast('Проект закрыт. Последняя правка сохранена в браузере; HTML обновляется командой «Сохранить».',6500);
+}
 function menuCommand(id,icon,title,description){return `<button class="document-command" data-action="${id}" title="${esc(description)}" aria-label="${esc(title)}"><span class="document-command-icon">${uiIcon(icon)}</span><span><strong>${esc(title)}</strong></span></button>`;}
 function positionDialog(dialog,left,top){
  const margin=8;
@@ -9077,7 +9441,24 @@ function selectConnection(edge,add=false){const before=selectionV075();if(!add){
 function v076OnPointerDown(e){if(S.home)return;if(e.button!==0||S.space||S.tool==='pan')return v074OnPointerDown(e);const bus=busAtTarget(e.target);if(bus&&S.tool==='select'&&!e.target.closest('[data-bus-handle]')){e.preventDefault();selectComb(bus,e.shiftKey||e.ctrlKey||e.metaKey);return;}const hit=e.target.closest('[data-edge]');if(hit&&S.tool==='select'){const edge=page().edges.find(x=>x.id===hit.dataset.edge);if(edge){e.preventDefault();selectConnection(edge,e.shiftKey||e.ctrlKey||e.metaKey);return;}}if(S.tool!=='marquee')S.selectedBuses.clear();const obj=protectedTarget(e.target);if(S.tool!=='marquee'&&obj?.editLocked&&!e.target.closest('button,a,[data-open-material]')){e.preventDefault();S.selected.clear();S.selectedEdges.clear();S.selectedDrawings.clear();S.selectedEdge=S.selectedBus=S.selectedDrawing=null;if(page().nodes.includes(obj))S.selected.add(obj.id);else if(page().edges.includes(obj))S.selectedEdges.add(S.selectedEdge=obj.id);else if(page().buses.includes(obj))S.selectedBus=obj.id;else S.selectedDrawings.add(S.selectedDrawing=obj.id);renderScene();renderInspector();return;}
  const node=e.target.closest('[data-node]');
  if(S.tool==='marquee'&&node&&S.selected.has(node.dataset.node)&&!e.shiftKey&&!e.ctrlKey&&!e.metaKey)return v074OnPointerDown(e,true);
- const blank=!e.target.closest('[data-node],[data-edge],[data-bus],[data-drawing],button,a,[data-port]');if(S.tool==='marquee'||(blank&&S.tool==='select'&&e.shiftKey)){e.preventDefault();closePopover();const start=worldPoint(e),before=selectionV075(),add=e.shiftKey||e.ctrlKey||e.metaKey,box=document.createElement('div');box.className='selection-box';box.style.pointerEvents='none';$('#world').append(box);startDrag(e,ev=>{const pt=worldPoint(ev);Object.assign(box.style,{left:Math.min(start.x,pt.x)+'px',top:Math.min(start.y,pt.y)+'px',width:Math.abs(pt.x-start.x)+'px',height:Math.abs(pt.y-start.y)+'px'});box.classList.toggle('intersecting',pt.x<start.x);},ev=>{const pt=worldPoint(ev),hit=C.rectangleHits(S.display,page(),{x:Math.min(start.x,pt.x),y:Math.min(start.y,pt.y),w:Math.abs(pt.x-start.x),h:Math.abs(pt.y-start.y)},pt.x>=start.x);S.selected=new Set([...(add?before.node:[]),...hit.nodes]);S.selectedEdges=new Set([...(add?before.edge:[]),...hit.edges]);S.selectedDrawings=new Set([...(add?before.drawing:[]),...hit.drawings]);S.selectedEdge=S.selectedEdges.size===1?[...S.selectedEdges][0]:null;S.selectedDrawing=S.selectedDrawings.size===1?[...S.selectedDrawings][0]:null;S.selectedBuses=new Set([...(add?before.bus:[]),...hit.buses]);S.selectedBus=S.selectedBuses.size===1?[...S.selectedBuses][0]:null;S.selectionCategory='all';box.remove();render();});return;}
+ const blank=!e.target.closest('[data-node],[data-edge],[data-bus],[data-drawing],button,a,[data-port]');
+ if(S.tool==='marquee'||(blank&&S.tool==='select'&&e.shiftKey)){
+  e.preventDefault();closePopover();
+  const start=worldPoint(e),before=selectionV075(),add=e.shiftKey||e.ctrlKey||e.metaKey,box=document.createElement('div');
+  box.className='selection-box';box.style.pointerEvents='none';$('#world').append(box);
+  startDrag(e,event=>{
+   const point=worldPoint(event);
+   Object.assign(box.style,{left:Math.min(start.x,point.x)+'px',top:Math.min(start.y,point.y)+'px',width:Math.abs(point.x-start.x)+'px',height:Math.abs(point.y-start.y)+'px'});
+   box.classList.toggle('intersecting',point.x<start.x);
+  },event=>{
+   box.remove();if(event.type!=='pointerup')return;
+   const point=worldPoint(event),hit=C.rectangleHits(S.display,page(),{x:Math.min(start.x,point.x),y:Math.min(start.y,point.y),w:Math.abs(point.x-start.x),h:Math.abs(point.y-start.y)},point.x>=start.x);
+   S.selected=new Set([...(add?before.node:[]),...hit.nodes]);S.selectedEdges=new Set([...(add?before.edge:[]),...hit.edges]);
+   S.selectedDrawings=new Set([...(add?before.drawing:[]),...hit.drawings]);S.selectedBuses=new Set([...(add?before.bus:[]),...hit.buses]);
+   S.selectedEdge=S.selectedEdges.size===1?[...S.selectedEdges][0]:null;S.selectedDrawing=S.selectedDrawings.size===1?[...S.selectedDrawings][0]:null;
+   S.selectedBus=S.selectedBuses.size===1?[...S.selectedBuses][0]:null;S.selectionCategory='all';render();
+  });return;
+ }
  if(!drawingTools.has(S.tool)){S.selectedDrawings.clear();}return v074OnPointerDown(e);}
 function v078OnDoubleClick(e){const bus=busAtTarget(e.target);if(bus){e.preventDefault();selectComb(bus);return;}if(protectedTarget(e.target)?.editLocked)return;return v074OnDoubleClick(e);}
 function v076OnKey(e){if(!S.project||S.home)return v074OnKey(e);if(!currentModal&&!e.target.closest?.('input,textarea,select,[contenteditable=true]')){if((e.code==='KeyM'||e.key.toLowerCase()==='m')&&!e.ctrlKey&&!e.metaKey){e.preventDefault();setTool('marquee');return;}if(selectedObject()?.editLocked&&['Delete','Backspace','ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(e.key)){e.preventDefault();return;}if(['Delete','Backspace'].includes(e.key)&&!S.selectedSegment&&Object.values(selectionV075()).reduce((a,b)=>a+b.length,0)>1){e.preventDefault();action('delete');return;}}return v074OnKey(e);}
@@ -9179,7 +9560,7 @@ function groupToolRail(rail){
  }));
 }
 function renderTools(){v076RenderTools();const rail=$('#tools');if(!rail)return;if(S.readOnly){groupToolRail(rail);return;}rail.querySelector('[data-tool=emoji]')?.remove();const labelTool=document.createElement('button');labelTool.dataset.tool='label';labelTool.title='Кулиса';labelTool.setAttribute('aria-label',labelTool.title);labelTool.className=S.tool==='label'?'active':'';labelTool.innerHTML=uiIcon('label');rail.querySelector('[data-tool=text]')?.after(labelTool);const custom=!!S.placement?.node.customBlock;if(custom)rail.querySelector('[data-tool="'+S.tool+'"]')?.classList.remove('active');rail.querySelector('[data-tool=block]')?.insertAdjacentHTML('afterend',command('block-library','blockLibrary','Пользовательские блоки','',custom?'active':''));const b=document.createElement('button');b.dataset.tool='painter';b.className=S.tool==='painter'?'active':'';b.title='Копировать свойства';b.setAttribute('aria-label',b.title);b.innerHTML=uiIcon('painter');rail.querySelector('[data-tool="pan"]')?.after(b);groupToolRail(rail);}
-async function setTool(t){if(moveCommand)cancelMoveCommand();sourceLeaderSelection=null;stopSourceLeader();if(S.pendingPort||S.portGesture||S.addingBusPair)cancelConnectionCommand();if(S.tool==='painter'&&t!=='painter'){S.propertyPainter.source=null;$$('.painter-source').forEach(el=>el.classList.remove('painter-source'));}
+async function setTool(t){if(moveCommand)cancelMoveCommand();cancelCanvasGesture();sourceLeaderSelection=null;stopSourceLeader();if(S.pendingPort||S.portGesture||S.addingBusPair)cancelConnectionCommand();if(S.tool==='painter'&&t!=='painter'){S.propertyPainter.source=null;$$('.painter-source').forEach(el=>el.classList.remove('painter-source'));}
  if(t==='painter'){if(S.readOnly)return;finishQuickEdit();stopPlacement();S.tool=t;S.pendingPort=null;renderTools();renderInspector();$('#stage').style.cursor='copy';return;}return v076SetTool(t);}
 function painterTarget(target){const td=target.closest('[data-table-cell]'),el=target.closest('[data-node]');
  if(td&&el){const n=page().nodes.find(n=>n.id===el.dataset.node),[r,c]=td.dataset.tableCell.split(',').map(Number);const cell=n.table.cells[r]?.[c];if(cell)return {obj:cell,kind:'cell',parent:n,el:td};}
@@ -9471,8 +9852,7 @@ function renderInspectorTabs(panel,sel,count){
  panel.innerHTML=`<header class="property-header"><span class="property-emblem">${uiIcon('animation')}</span><div><strong>${esc(obj.title||obj.label||(sel.bus.length?'Гребёнка':'Связь'))}</strong></div></header><label class="field">Эффект<select id="element-animation" ${locked?'disabled':''}><option value="">Без анимации</option><option value="${effect}" ${obj.animation===effect?'selected':''}>${caption}</option></select></label>`;
  return true;
 }
-function identityField(title,id,kind){
- const name=`ID ${title}`;
+function identityField(name,id,kind){
  return `<div class="element-identity"><span>${esc(name)}</span><div class="row"><code data-identity="${kind}">${esc(id)}</code><button type="button" class="ui-command" data-copy-identity title="Скопировать ${esc(name)}" aria-label="Скопировать ${esc(name)}">${uiIcon('copy')}</button></div></div>`;
 }
 function renderElementIdentity(panel,obj,node,cell){
@@ -9487,16 +9867,18 @@ function renderElementIdentity(panel,obj,node,cell){
   if(targetId)links.set(JSON.stringify([kind,target?.pageId,targetId]),{id:targetId,title:`цели ссылки «${locationText(m)}»`});
  }
  const identity=cell?[obj.id,node.table.rowIds[cell.r],node.table.colIds[cell.c]].join(' / '):obj.id;
- const content=identityField(cell?'ячейки':'элемента',identity,'element')+identityField(`листа «${page().title}»`,page().id,'sheet')+
-  [...links.values()].map(({id,title})=>identityField(title,id,'target')).join('');
+ const number=node?.blockNumber?identityField('Номер блока',node.blockNumber,'number'):'';
+ const content=number+identityField(cell?'ID ячейки':'ID элемента',identity,'element')+identityField(`ID листа «${page().title}»`,page().id,'sheet')+
+  [...links.values()].map(({id,title})=>identityField(`ID ${title}`,id,'target')).join('');
  header.insertAdjacentHTML('afterend',section('element-identity','Идентификаторы',content,links.size>0,'chain'));
  for(const button of $$('[data-copy-identity]',panel))button.onclick=async()=>{
   const code=button.previousElementSibling;
-  try{await navigator.clipboard.writeText(code.textContent);toast('ID скопирован');}
+  const label=code.dataset.identity==='number'?'Номер':'ID';
+  try{await navigator.clipboard.writeText(code.textContent);toast(`${label} скопирован`);}
   catch{
    const range=document.createRange(),selection=window.getSelection();
    range.selectNodeContents(code);selection.removeAllRanges();selection.addRange(range);
-   toast('ID выделен. Нажмите Ctrl+C.');
+   toast(`${label} выделен. Нажмите Ctrl+C.`);
   }
  };
 }
@@ -9719,11 +10101,35 @@ function onPointerDown(e){
  }
  const hit=e.target.closest('[data-segment-edge],[data-edge]'),grip=hit?.classList.contains('segment-grip');if(hit&&S.tool==='select'&&e.button===0&&!S.space&&!e.shiftKey&&!e.ctrlKey&&!e.metaKey){const id=hit.dataset.segmentEdge||hit.dataset.edge,now=performance.now(),previous=edgePress;edgePress=grip?null:{id,time:now,x:e.clientX,y:e.clientY};if(previous?.id===id&&now-previous.time<400&&Math.hypot(e.clientX-previous.x,e.clientY-previous.y)<6){edgePress=null;e.preventDefault();beginEdgeLabel(id,e);return;}if(!grip&&!hit.classList.contains('edge-label')&&S.selectedEdge===id&&!S.selectedSegment){e.preventDefault();return;}}else edgePress=null;
  const segment=e.target.closest('[data-segment-edge]');if(segment&&S.tool==='select'&&e.button===0&&!S.space){const edge=page().edges.find(q=>q.id===segment.dataset.segmentEdge);if(!edge)return;if(segment.classList.contains('segment-grip'))return v074OnPointerDown(e);e.preventDefault();selectConnection(edge,e.shiftKey||e.ctrlKey||e.metaKey);return;}
- const label=e.target.closest('.edge-label[data-edge]');if(label&&S.selectedEdge===label.dataset.edge&&!S.readOnly&&e.button===0&&!e.altKey&&!e.shiftKey){const edge=page().edges.find(q=>q.id===label.dataset.edge);if(edge&&!edge.editLocked&&!page().buses.find(b=>b.id===edge.bus)?.editLocked){e.preventDefault();const start=worldPoint(e),base={x:edge.labelOffsetX||0,y:edge.labelOffsetY||0};let moved=false;startDrag(e,ev=>{const p=worldPoint(ev),dx=p.x-start.x,dy=p.y-start.y;if(!moved&&Math.hypot(dx,dy)*S.view.z<3)return;if(!moved){checkpoint();moved=true;}edge.labelOffsetX=base.x+dx;edge.labelOffsetY=base.y+dy;const shown=S.display.edges.find(q=>q.id===edge.id);Object.assign(shown,{labelOffsetX:edge.labelOffsetX,labelOffsetY:edge.labelOffsetY});renderEdges();},()=>{if(moved){changed();renderInspector();}});return;}}
+ const label=e.target.closest('.edge-label[data-edge]');
+ if(label&&S.selectedEdge===label.dataset.edge&&!S.readOnly&&e.button===0&&!e.altKey&&!e.shiftKey){
+  const edge=page().edges.find(q=>q.id===label.dataset.edge);
+  if(edge&&!edge.editLocked&&!page().buses.find(b=>b.id===edge.bus)?.editLocked)return dragEdgeLabel(e,edge);
+ }
  return v078OnPointerDown(e);
+}
+function dragEdgeLabel(e,edge){
+ e.preventDefault();
+ const start=worldPoint(e),initial=S.display,base={x:edge.labelOffsetX||0,y:edge.labelOffsetY||0},ctx=operationContext(),version=S.editVersion;
+ const current=()=>contextCurrent(ctx,true)&&S.editVersion===version&&page().edges.includes(edge);
+ let offsets;
+ startDrag(e,event=>{
+  if(!current())return;
+  const point=worldPoint(event),dx=point.x-start.x,dy=point.y-start.y;
+  if(!offsets&&Math.hypot(dx,dy)*S.view.z<3)return;
+  offsets={labelOffsetX:base.x+dx,labelOffsetY:base.y+dy};
+  S.display={...initial,edges:initial.edges.map(shown=>shown.id===edge.id?{...shown,...offsets}:shown)};
+  renderEdges();
+ },event=>{
+  if(!offsets)return;
+  suppressCanvasControlClick=e.pointerId;
+  if(event.type==='pointerup'&&current())change(()=>Object.assign(edge,offsets));
+  else if(!S.home)renderScene();
+ });
 }
 function onKey(e){
  if(e.key==='Escape'&&moveCommand&&!currentModal){e.preventDefault();cancelMoveCommand();return;}
+ if(e.key==='Escape'&&!currentModal&&cancelCanvasGesture()){e.preventDefault();return;}
  const source=selectedSourceLeader();
  if(source&&!currentModal&&!canvasMenu){
   if(e.key==='Escape'){e.preventDefault();sourceLeaderSelection=null;render();return;}

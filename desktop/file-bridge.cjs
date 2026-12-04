@@ -9,22 +9,54 @@ function portablePath(from,to){
  if(path.isAbsolute(relative)||(!windows&&relative.includes('\\')))return '';
  return relative.split(path.sep).join('/');
 }
-async function writeAtomic(file,text){
- const temp=file+'.studio-'+crypto.randomBytes(5).toString('hex')+'.tmp';
+async function writeAtomic(file,text,beforeReplace){
+ const temp=path.join(path.dirname(file),'.pipeline-studio-'+crypto.randomUUID()+'.tmp');
+ const previous=windows?null:await fsp.stat(file).catch(error=>{
+  if(error.code==='ENOENT')return null;
+  throw error;
+ });
+ const mode=previous?(previous.mode&0o777):undefined;
  let written=false;
  try{
-  await fsp.writeFile(temp,text,{encoding:'utf8',flag:'wx'});
+  await fsp.writeFile(temp,text,{encoding:'utf8',flag:'wx',mode});
   written=true;
+  if(previous)await fsp.chmod(temp,mode);
+  if(beforeReplace)await beforeReplace();
   await fsp.rename(temp,file);
  }catch(error){
   if(written||error.code!=='EEXIST')await fsp.unlink(temp).catch(()=>{});
   throw error;
  }
 }
+function readAccessState(file){
+ try{return JSON.parse(fs.readFileSync(file,'utf8'));}
+ catch(error){
+  if(error.code==='ENOENT'||error instanceof SyntaxError)return null;
+  throw error;
+ }
+}
+const storedPaths=value=>Array.isArray(value)?value.filter(item=>typeof item==='string'&&path.isAbsolute(item)&&!item.includes('\0')):[];
 class FileBridge {
- constructor({root,state,picker,opener}){this.root=canonical(root);this.state=state;this.picker=picker;this.opener=opener;this.grants=new Set();this.folders=new Set([this.root]);this.signingKey=crypto.randomBytes(32).toString('hex');this.saveQueue=Promise.resolve();if(fs.existsSync(state)){const saved=JSON.parse(fs.readFileSync(state,'utf8'));this.grants=new Set(saved.files||[]);for(const p of saved.folders||[])this.folders.add(p);if(saved.signingKey)this.signingKey=saved.signingKey;}}
+ constructor({root,state,picker,opener}){
+  this.root=canonical(root);this.state=state;this.picker=picker;this.opener=opener;
+  const saved=readAccessState(state);
+  this.grants=new Set(storedPaths(saved?.files));this.folders=new Set([this.root,...storedPaths(saved?.folders)]);
+  const secret=saved?.signingKey;
+  this.signingKey=typeof secret==='string'&&/^[a-f0-9]{64}$/i.test(secret)?secret:crypto.randomBytes(32).toString('hex');
+  this.saveQueue=Promise.resolve();
+ }
  saveAccess(){fs.mkdirSync(path.dirname(this.state),{recursive:true});const temp=this.state+'.tmp';fs.writeFileSync(temp,JSON.stringify({files:[...this.grants],folders:[...this.folders],signingKey:this.signingKey}));fs.renameSync(temp,this.state);}
- remember(p,document=false){p=canonical(p);this.supported(p);this.grants.add(key(p));if(document)this.folders.add(canonical(path.dirname(p)));this.saveAccess();return p;}
+ remember(p,document=false){
+  p=canonical(p);this.supported(p);
+  const id=key(p),folder=document&&canonical(path.dirname(p)),hadFile=this.grants.has(id),hadFolder=this.folders.has(folder);
+  this.grants.add(id);if(folder)this.folders.add(folder);
+  try{this.saveAccess();}catch(error){
+   if(!hadFile)this.grants.delete(id);
+   if(folder&&!hadFolder)this.folders.delete(folder);
+   throw error;
+  }
+  return p;
+ }
  supported(p){if(!EXTENSIONS.has(path.extname(p).toLowerCase()))throw Error('Этот тип файла не поддерживается');}
  permitted(p){return this.grants.has(key(p))||[...this.folders].some(folder=>inside(p,folder));}
  resolve(data){
@@ -62,7 +94,19 @@ class FileBridge {
   if(route==='link')return {nativePath:p,openURL:this.openURL(p)};
   if(route==='read-document'){if(!/\.(html?|json|drawio|xml)$/i.test(p))throw Error('Нужен документ Studio или схема draw.io');const stat=await fsp.stat(p);if(stat.size>40*1024*1024)throw Error('Документ слишком большой');return {text:await fsp.readFile(p,'utf8')};}
   if(route==='open'||route==='folder'){const info=await this.metadata(p);if(info.state!=='ok')throw Error(info.detail);await this.opener(p,route==='folder');return {opened:true,nativePath:p};}
-  if(route==='save'){const run=async()=>{if(!this.grants.has(key(p))||!/\.html?$/i.test(p))throw Error('Сначала выберите HTML для сохранения');if(typeof data.text==='string'&&Buffer.byteLength(data.text,'utf8')>40*1024*1024)throw Error('Документ превышает 40 МБ');if(typeof data.text!=='string'||!data.text.includes('id="pipeline-document"'))throw Error('Нужен HTML документа Studio');if(fs.existsSync(p)&&digest(await fsp.readFile(p))!==data.digest)throw Error('HTML изменён другим процессом. Используйте «Сохранить как».');await writeAtomic(p,data.text);return this.metadata(p,true);};const job=this.saveQueue.then(run,run);this.saveQueue=job.catch(()=>{});return job;}
+  if(route==='save'){
+   const run=async()=>{
+    if(!this.grants.has(key(p))||!/\.html?$/i.test(p))throw Error('Сначала выберите HTML для сохранения');
+    if(typeof data.text==='string'&&Buffer.byteLength(data.text,'utf8')>40*1024*1024)throw Error('Документ превышает 40 МБ');
+    if(typeof data.text!=='string'||!data.text.includes('id="pipeline-document"'))throw Error('Нужен HTML документа Studio');
+    await writeAtomic(p,data.text,async()=>{
+     const original=await fsp.readFile(p).catch(error=>{if(error.code==='ENOENT')return null;throw error;});
+     if(original?digest(original)!==data.digest:data.digest)throw Error('HTML изменён или удалён другим процессом. Используйте «Сохранить как».');
+    });
+    return this.metadata(p,true);
+   };
+   const job=this.saveQueue.then(run,run);this.saveQueue=job.catch(()=>{});return job;
+  }
   throw Error('Неизвестная команда');
  }
 }

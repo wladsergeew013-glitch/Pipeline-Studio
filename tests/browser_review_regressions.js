@@ -56,7 +56,61 @@ const fixture=()=>({id:'review',format:'pipeline-studio',schemaVersion:6,title:'
   const doc=fixture();doc.materials=[{id:'photo',title:'Photo',kind:'image',path:'materials/photo.png',nativePath:path.join(author,'photo.png')}];
   const html=await p.evaluate(async project=>{await Studio.activateDocument(project,{name:'Process.html'});return Studio.buildDocumentHTML(await Studio.portableProject())},doc),file=path.join(recipient,'Process.html');fs.writeFileSync(file,html);
   const viewer=await browser.newPage();viewer.on('pageerror',e=>errors.push(e.message));await viewer.goto(pathToFileURL(file).href);await viewer.waitForFunction(()=>window.Studio?.state.project);
-  check('Moved autonomous HTML loads the image beside the recipient document',await viewer.evaluate(async()=>{const url=await Studio.resolveMaterial(Studio.state.project.materials[0]);return new Promise(resolve=>{const img=new Image();img.onload=()=>resolve(img.naturalWidth===1&&url.includes('/recipient/materials/photo.png'));img.onerror=()=>resolve(false);img.src=url})}));await viewer.close();
+  check('Moved autonomous HTML loads the image beside the recipient document',await viewer.evaluate(async()=>{const url=await Studio.resolveMaterial(Studio.state.project.materials[0]);return new Promise(resolve=>{const img=new Image();img.onload=()=>resolve(img.naturalWidth===1&&url.includes('/recipient/materials/photo.png'));img.onerror=()=>resolve(false);img.src=url})}));
+  check('Ordinary standalone HTML remains a reader',await viewer.evaluate(()=>Studio.state.readOnly)&&await viewer.locator('[data-tool=block]').count()===0);
+  await viewer.close();
+
+  const editable=fixture();editable.materials=doc.materials;
+  const sheet=editable.pages[0];sheet.nodes[0].relativeLock=false;sheet.nodes[1].editLocked=true;
+  sheet.nodes.push(node('table',100,305,{title:'Table',type:'table',w:180,table:{cells:[[{text:'Before'}]],widths:[180],heights:[38]}}));
+  await p.evaluate(async project=>{await Studio.activateDocument(project,{name:'Process.html'});window.showSaveFilePicker=undefined;},editable);
+  await p.locator('#top-actions [data-action=menu]').click();
+  const exportEvent=p.waitForEvent('download');await p.locator('.document-command[data-action=save-editable-html]').click();
+  const shared=path.join(recipient,'Editable.html');await (await exportEvent).saveAs(shared);
+  const editorContext=await browser.newContext({acceptDownloads:true,viewport:{width:1500,height:960}});
+  const editor=await editorContext.newPage();editor.on('pageerror',e=>errors.push(e.message));
+  await editor.goto(pathToFileURL(shared).href);await editor.locator('#stage').waitFor();
+  check('Editable HTML opens its own editor with no app or server',await editor.evaluate(()=>!Studio.state.readOnly&&Studio.document.editableHTML)&&await editor.locator('[data-tool=block]').isVisible());
+  check('The standalone editor resolves its image relative to the HTML',await editor.evaluate(async()=>{
+   const url=await Studio.resolveMaterial(Studio.state.project.materials[0]);const image=new Image();image.src=url;
+   await image.decode();return image.naturalWidth===1&&url.includes('/recipient/materials/photo.png');
+  }));
+  await editor.locator('[data-node=b] .node-body').click();
+  check('Protected blocks stay protected in editable HTML',await editor.locator('#node-title').isDisabled());
+  await editor.locator('[data-node=a] .node-label').dblclick();
+  await editor.locator('#text-edit').fill('Edited in standalone HTML');await editor.locator('#text-save').click();
+  await editor.locator('[data-node=table] [data-table-cell]').dblclick();
+  await editor.locator('.quick-editing').fill('Edited cell');await editor.keyboard.press('Control+Enter');
+  await editor.evaluate(()=>{window.showSaveFilePicker=undefined;});
+  const saveEvent=editor.waitForEvent('download');await editor.keyboard.press('Control+s');
+  const copy=path.join(recipient,'Edited.html');await (await saveEvent).saveAs(copy);
+  const reopened=await editorContext.newPage();reopened.on('pageerror',e=>errors.push(e.message));
+  await reopened.goto(pathToFileURL(copy).href);await reopened.locator('#stage').waitFor();
+  check('Ctrl+S downloads an editable copy preserving block and table edits',await reopened.evaluate(()=>{
+   const {nodes}=Studio.state.project.pages[0];
+   return !Studio.state.readOnly&&nodes[0].title==='Edited in standalone HTML'&&nodes.find(n=>n.id==='table').table.cells[0][0].text==='Edited cell';
+  }));
+  await editor.evaluate(()=>Studio.save());
+  await reopened.goto(pathToFileURL(shared).href);await reopened.locator('#stage').waitFor();
+  check('An unchanged standalone file restores its browser draft',await reopened.evaluate(()=>Studio.state.project.pages[0].nodes[0].title==='Edited in standalone HTML'&&Studio.state.fileDirty));
+  const replaced=await p.evaluate(project=>Studio.buildDocumentHTML({...project,title:'Replacement'},{editableHTML:true}),editable);
+  fs.writeFileSync(shared,replaced);
+  await reopened.reload();await reopened.locator('#stage').waitFor();
+  check('Replacing the standalone file opens the new snapshot instead of the old draft',await reopened.evaluate(()=>Studio.state.project.title==='Replacement'&&Studio.state.project.pages[0].nodes[0].title==='a'&&!Studio.state.fileDirty));
+  await editorContext.close();
+  await p.evaluate(async()=>{
+   const root=await navigator.storage.getDirectory(),handle=await root.getFileHandle('Writable.html',{create:true});
+   window.showSaveFilePicker=async()=>handle;
+  });
+  await p.locator('#top-actions [data-action=menu]').click();await p.locator('.document-command[data-action=save-editable-html]').click();
+  await p.waitForFunction(()=>Studio.document.handle?.name==='Writable.html'&&!Studio.state.fileDirty);
+  await p.evaluate(()=>Studio.change(()=>{Studio.state.project.title='Written by the browser';}));
+  await p.keyboard.press('Control+s');await p.waitForFunction(()=>!Studio.state.fileDirty);
+  check('The browser file picker writes editable HTML and later saves keep that mode',await p.evaluate(async()=>{
+   const html=await (await Studio.document.handle.getFile()).text();
+   return !!new DOMParser().parseFromString(html,'text/html').head.querySelector('meta[name="pipeline-studio-mode"][content="editable"]')&&
+    Studio.parseDocumentText(html).title==='Written by the browser';
+  }));
   await p.screenshot({path:path.join(B,'qa/review-browser.png')});check('New browser scenarios have no JavaScript errors',errors.length===0);
  }finally{
   await browser.close();await new Promise(resolve=>host.close(resolve));fs.writeFileSync(path.join(B,'qa/browser-review-regressions.json'),JSON.stringify({checks,errors},null,2));assert(base.startsWith(path.join(B,'qa')+path.sep+'review-browser-'));fs.rmSync(base,{recursive:true,force:true});

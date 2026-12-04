@@ -23,6 +23,33 @@ const checks=[],ok=(name,value)=>{assert(value,name);checks.push(name);console.l
  const doc=path.join(outside,'Author.html');fs.writeFileSync(doc,'<script id="pipeline-document">{}</script>');chosen=doc;const document=await bridge.command('pick-document',{});ok('Desktop import reads HTML as data without executing it',(await bridge.command('read-document',{nativePath:doc})).text.includes('<script'));chosen=external;const adjacent=await bridge.command('pick',{documentPath:doc});ok('Source beside authoring document gets exact relative path',adjacent.path==='Other.docx');
  const materials=path.join(outside,'materials');fs.mkdirSync(materials);const relocated=path.join(materials,'Other.docx');fs.writeFileSync(relocated,'recipient bytes');const movedSource=await bridge.command('stat',{nativePath:external,path:'materials/Other.docx',documentPath:doc});ok('Transferred document prefers its relative source over an existing author original',movedSource.nativePath===relocated);fs.unlinkSync(relocated);ok('Missing relative source falls back to the granted original',(await bridge.command('stat',{nativePath:external,path:'materials/Other.docx',documentPath:doc})).nativePath===external);
  const first='<script id="pipeline-document">{"title":"one"}</script>';const saved=await bridge.command('save',{nativePath:doc,digest:document.digest,text:first});ok('Desktop saves exact chosen HTML',fs.readFileSync(doc,'utf8')===first);fs.writeFileSync(doc,'external edit');ok('Desktop detects external write conflict',await reject(()=>bridge.command('save',{nativePath:doc,digest:saved.digest,text:first})));ok('Desktop conflict preserves external content',fs.readFileSync(doc,'utf8')==='external edit');
+ const raceTarget=await bridge.command('stat',{nativePath:doc});
+ const writeFile=fs.promises.writeFile;
+ fs.promises.writeFile=async(file,...args)=>{
+  const result=await writeFile(file,...args);
+  if(path.basename(file).startsWith('.pipeline-studio-'))fs.writeFileSync(doc,'edited while Studio staged its save');
+  return result;
+ };
+ try{
+  ok('An external write during staging is detected before native replacement',
+   await reject(()=>bridge.command('save',{...raceTarget,text:first}))&&fs.readFileSync(doc,'utf8')==='edited while Studio staged its save');
+  ok('A rejected native save cleans up its temporary file',!fs.readdirSync(path.dirname(doc)).some(name=>name.startsWith('.pipeline-studio-')));
+ }finally{fs.promises.writeFile=writeFile;}
+ const longDoc=path.join(root,(process.platform==='win32'?'a'.repeat(243):'я'.repeat(122))+'.html');
+ fs.writeFileSync(longDoc,first,{mode:0o600});chosen=longDoc;
+ const longTarget=await bridge.command('pick-document',{});
+ const update=first.replace('one','long');
+ await bridge.command('save',{...longTarget,text:update});
+ ok('Atomic save works for an existing filename close to the platform limit',fs.readFileSync(longDoc,'utf8')===update);
+ if(process.platform!=='win32')ok('Atomic replacement preserves existing file permissions',(fs.statSync(longDoc).mode&0o777)===0o600);
+ const corruptState=path.join(base,'incomplete-profile.json');
+ fs.writeFileSync(corruptState,'{"files":');
+ const recovered=new FileBridge({...config,state:corruptState});
+ ok('A truncated access profile still allows the app to start without granting outside files',
+  (await recovered.command('stat',{nativePath:longDoc})).state==='ok'&&await reject(()=>recovered.command('stat',{nativePath:external})));
+ chosen=external;await recovered.command('pick',{});
+ ok('Selecting an external file repairs the access profile for the next launch',
+  (await new FileBridge({...config,state:corruptState}).command('stat',{nativePath:external})).state==='ok');
  const fresh=path.join(root,'New.html');chosen=fresh;const target=await bridge.command('pick-save',{});await bridge.command('save',{nativePath:fresh,digest:target.digest,text:first});ok('Desktop Save As creates only chosen HTML',fs.readFileSync(fresh,'utf8')===first);ok('Desktop refuses unselected save target',await reject(()=>bridge.command('save',{nativePath:path.join(root,'Wrong.html'),text:first})));
  const d=crypto.createHash('sha256').update(first).digest('hex'),requests=[bridge.command('save',{nativePath:fresh,digest:d,text:first.replace('one','two')}),bridge.command('save',{nativePath:fresh,digest:d,text:first.replace('one','three')})],results=await Promise.allSettled(requests);ok('Concurrent saves serialize and reject stale second digest',results[0].status==='fulfilled'&&results[1].status==='rejected');ok('Desktop refuses malformed command payload',await reject(()=>bridge.command('stat',[])));
  const identityDoc=path.join(root,'Process.html'),localBudget=path.join(root,'Budget.xlsx'),externalBudget=path.join(outside,'Budget.xlsx');fs.writeFileSync(identityDoc,'<script id="pipeline-document">{}</script>');fs.writeFileSync(localBudget,'local budget');fs.writeFileSync(externalBudget,'selected budget');chosen=identityDoc;await bridge.command('pick-document',{});chosen=externalBudget;const pickedBudget=await bridge.command('pick',{documentPath:identityDoc}),budgetData={...pickedBudget,documentPath:identityDoc};

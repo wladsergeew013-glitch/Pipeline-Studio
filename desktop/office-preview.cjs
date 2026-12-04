@@ -50,12 +50,43 @@ function temporaryRoot() {
     const userTemp = path.join(process.env.LOCALAPPDATA, 'Temp');
     if (path.isAbsolute(userTemp) && fs.existsSync(userTemp)) temporary = userTemp;
   }
-  return fs.realpathSync.native(temporary).replace(/^[a-z]:/, drive => drive.toUpperCase());
+  const resolved = fs.realpathSync.native(temporary).replace(/^[a-z]:/, drive => drive.toUpperCase());
+  return process.platform === 'linux' && needsLinuxLauncher(resolved) ? '/tmp' : resolved;
 }
 
-function createOfficePreview(candidates) {
+const needsLinuxLauncher = file => /[^\x20-\x7e]|[#?%]/.test(file);
+const linuxLaunchers = new Set(['soffice', 'soffice.bin', 'oosplash', 'javaldx']);
+
+async function stageLinuxLauncher(executable, destination) {
+  const program = path.dirname(executable);
+  const runtime = path.dirname(program);
+  const stagedProgram = path.join(destination, 'program');
+  await fsp.mkdir(stagedProgram, { recursive: true });
+  try {
+    // The launcher resolves physical paths. Link the large runtime resources
+    // and copy the small programs that are executed, plus the user presets
+    // that LibreOffice copies when it initializes the isolated profile.
+    for (const name of await fsp.readdir(runtime)) {
+      if (name === 'program') continue;
+      const source = path.join(runtime, name), target = path.join(destination, name);
+      if (name === 'presets') await fsp.cp(source, target, { recursive: true, dereference: true });
+      else await fsp.symlink(source, target);
+    }
+    for (const name of await fsp.readdir(program)) {
+      const source = path.join(program, name), target = path.join(stagedProgram, name);
+      if (linuxLaunchers.has(name)) await fsp.copyFile(source, target);
+      else await fsp.symlink(source, target);
+    }
+    return path.join(stagedProgram, path.basename(executable));
+  } catch (error) {
+    await fsp.rm(destination, { recursive: true, force: true }).catch(() => {});
+    throw error;
+  }
+}
+
+function createOfficePreview(candidates, { bundled = [] } = {}) {
   const cached = new Map(), pending = new Map();
-  let temporary, directory, running, closed = false, queue = Promise.resolve();
+  let temporary, directory, stagedLauncher, running, closed = false, queue = Promise.resolve();
 
   function runConverter(executable, args, work) {
     return new Promise((resolve, reject) => {
@@ -84,9 +115,14 @@ function createOfficePreview(candidates) {
     if (closed) throw Error('Studio завершает работу');
     const converter = findExecutable(candidates);
     if (!converter) throw Error('Для встроенного предпросмотра установите LibreOffice');
-    const executable = fs.realpathSync.native(converter);
+    let executable = fs.realpathSync.native(converter);
     temporary ||= temporaryRoot();
     directory ||= fs.mkdtempSync(path.join(temporary, 'studio-'));
+    if (process.platform === 'linux' && bundled.includes(converter) && needsLinuxLauncher(executable)) {
+      stagedLauncher ||= await stageLinuxLauncher(executable, path.join(directory, 'office-runtime'));
+      executable = stagedLauncher;
+    }
+    if (closed) throw Error('Studio завершает работу');
     const work = await fsp.mkdtemp(path.join(directory, 'p-'));
     const input = path.join(work, 'document' + extension), pdf = path.join(work, 'document.pdf');
     const profile = path.join(work, 'profile'), user = path.join(profile, 'user');
