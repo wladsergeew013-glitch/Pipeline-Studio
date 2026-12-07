@@ -274,6 +274,9 @@
 .node.comment{border-style:dashed;border-radius:8px}.node.comment .node-body{overflow:hidden}.selection-box.intersecting{background:#16a08512;border-color:#16a085;border-style:dashed}.bulk-field{margin-bottom:12px}.protection-badge{display:inline-flex;color:#6d7995}.protection-badge svg{width:16px;height:16px}
 
 .node.comment .node-label{overflow-wrap:normal;word-break:normal}
+.comment-preview-text{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.55}
+.comment-preview-text+.sources-list{margin-top:16px}
+.block-shape-card>.ui-icon{width:24px;height:24px;margin:auto;color:var(--accent)}
 
 /* 0.7.6: two start commands and readable recent paths. */
 .home-actions{grid-template-columns:repeat(2,minmax(0,1fr))}.recent-info .recent-path{white-space:normal;overflow:visible;max-width:none;overflow-wrap:anywhere;color:#526480}
@@ -697,6 +700,9 @@ button.close-button .ui-icon{width:24px;height:24px;stroke-width:2}
 .workspace>.center{position:relative}
 .canvas-footer{position:absolute;inset:auto 0 0;z-index:8;align-items:flex-end;justify-content:space-between;pointer-events:none;min-height:0}
 .canvas-footer > *{pointer-events:auto}
+.reader-layout :is(#topbar-host,#tools,#connection-command){display:none}
+.reader-layout #stage,.reader-layout #stage .node{cursor:grab}
+.reader-layout #stage.reader-panning,.reader-layout #stage.reader-panning *{cursor:grabbing}
 .canvas-footer [hidden],#inspector-tabs[hidden],#inspector-tabs [hidden]{display:none!important}
 .canvas-view-controls{margin-left:0}
 .canvas-pages{display:flex;align-items:center;gap:4px;flex:0 1 auto;min-width:95px;max-width:38%;padding:3px 4px;background:white;border:1px solid var(--line);border-radius:8px}

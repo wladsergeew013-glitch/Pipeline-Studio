@@ -195,6 +195,14 @@ class ReviewServerTests(unittest.TestCase):
                 else:pg['buses' if where=='bus' else 'drawings']=[{'id':'bad','width':value}]
                 self.assertEqual(self.editor.call('/api/project','PUT',p)[0],400,(where,value))
 
+    def test_13a_imported_coordinates_must_be_finite_numbers(self):
+        for owner,key,value in [('node','offsetX','east'),('node','anchorY',True),('edge','labelOffsetY',{}),('edge','manualRoute',[{'dx':0,'dy':'north'}]),('bus','axis','west'),('bus','axis',10**400)]:
+            p=self.project();pg=p['pages'][0];node=pg['nodes'][0]
+            edge={'id':'e','source':node['id'],'target':node['id']};pg['edges']=[edge]
+            bus={'id':'b'};pg['buses']=[bus]
+            {'node':node,'edge':edge,'bus':bus}[owner][key]=value
+            self.assertEqual(self.editor.call('/api/project','PUT',p)[0],400,(owner,key))
+
     def test_14_publication_includes_node_html_and_recursive_preview_dependencies(self):
         a=self.upload(b'A');b=self.upload(b'B');c=self.upload(b'C');extra=self.upload(b'Extra');secret=self.upload(b'SECRET')
         p=self.project();node=p['pages'][0]['nodes'][0];node['html']='<a data-open-material="'+a['id']+'">Source</a>'

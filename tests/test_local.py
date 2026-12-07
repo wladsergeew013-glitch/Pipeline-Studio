@@ -31,6 +31,13 @@ class LocalTests(unittest.TestCase):
     def test_06_byte_ranges(self):
         code,h,data=self.content({'Range':'bytes=1-4'});self.assertEqual(code,206);self.assertEqual(data,b'rigi');self.assertEqual(h['Content-Range'],'bytes 1-4/14')
     def test_07_bad_range(self):self.assertEqual(self.content({'Range':'bytes=500-700'})[0],416)
+    def test_07_pdf_stream_requires_pdf_bytes_and_retains_range_support(self):
+        self.file=self.root/'preview.pdf';self.file.write_bytes(b'Ordinary text')
+        route='/native/content?path='+str(self.file)+'&token='+self.server.token+'&pdf=1'
+        self.assertEqual(self.request(route)[0],415)
+        self.file.write_bytes(b'%PDF-1.4\nSample')
+        code,headers,data=self.request(route,headers={'Range':'bytes=0-4'})
+        self.assertEqual((code,headers['Content-Type'],data),(206,'application/pdf',b'%PDF-'))
     def test_08_no_old_cached_content(self):self.assertEqual(self.content()[1]['Cache-Control'],'no-store')
     def test_09_no_auth(self):self.assertEqual(self.request('/native/open',{'nativePath':str(self.file)},{'X-Studio-Token':'bad'})[0],403);self.assertFalse(self.calls)
     def test_10_foreign_origin(self):self.assertEqual(self.request('/native/open',{'nativePath':str(self.file)},{'Origin':'https://example.com'})[0],403)

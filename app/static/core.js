@@ -377,7 +377,7 @@ function graph(pg){
  const byId=new Map(pg.nodes.map(n=>[n.id,n])),adj=new Map(pg.nodes.map(n=>[n.id,[]])),incoming=new Map(pg.nodes.map(n=>[n.id,[]]));
  const add=(a,b)=>{if(a!==b&&!adj.get(a).includes(b)){adj.get(a).push(b);incoming.get(b).push(a);}};
  for(const e of pg.edges){const source=byId.get(e.source),target=byId.get(e.target);if(!source||!target)continue;
-  if(C.edgeRelationship){const r=C.edgeRelationship(pg,e);if(r)add(r.parent,r.child);}
+  if(C.edgeRelationship){const r=C.edgeRelationship(pg,e,byId);if(r)add(r.parent,r.child);}
   else if(e.flow!==false){const sn=source.type==='note'&&!source.flowNode,tn=target.type==='note'&&!target.flowNode;if(e.role!=='flow'&&sn!==tn)add(sn?target.id:source.id,sn?source.id:target.id);else add(source.id,target.id);}
  }
  for(const n of pg.nodes)if(n.anchorId&&byId.has(n.anchorId))add(n.anchorId,n.id);
@@ -1280,7 +1280,10 @@ C.hyphenateRussian=text=>String(text||'').replace(/[А-Яа-яЁё]{4,}/g,word=>
 /* 0.7.5: explicit ownership, scoped symmetry and mixed selection. */
 (function(C){
  const prev={...C},annotation=n=>n?.type==='comment'||n?.type==='note'&&!n.flowNode;
- function edgeRelationship(pg,e){const a=pg.nodes.find(n=>n.id===e.source),b=pg.nodes.find(n=>n.id===e.target);if(!a||!b||a.id===b.id)return null;
+ function edgeRelationship(pg,e,byId){
+  const a=byId?byId.get(e.source):pg.nodes.find(n=>n.id===e.source);
+  const b=byId?byId.get(e.target):pg.nodes.find(n=>n.id===e.target);
+  if(!a||!b||a.id===b.id)return null;
   // Comments belong to their neighbour regardless of the visible arrow direction.
   if((a.type==='comment')!==(b.type==='comment'))return {parent:a.type==='comment'?b.id:a.id,child:a.type==='comment'?a.id:b.id,annotation:true};
   if(e.parentRole==='none'||e.flow===false)return null;
@@ -1426,6 +1429,8 @@ Core.insertSelection=function(pg,fragment,{dx=38,dy=38}={}){
  for(const n of nodes){
   const old=n.id;n.id=ids.get(old);
   delete n.blockNumber;
+  delete n.commentSourceId;
+  if(n.commentHost)n.commentHost=ids.get(n.commentHost)||null;
   if(Array.isArray(n.relativeExcluded))n.relativeExcluded=remap(n.relativeExcluded);
   if(n.type==='label')n.labelMembers=remap(n.labelMembers);
   n.anchorId=ids.get(n.anchorId)||null;
@@ -1827,6 +1832,7 @@ Core.duplicateSelection=(pg,selection)=>Core.insertSelection(pg,Core.captureSele
   }
  }
  function display(pg,folds=new Set(),compact=true,folded=new Set(),options={}){
+  pg=commentScene(pg);
   if(options.tableClassViews)pg={...pg,nodes:pg.nodes.map(n=>{
    if(folded.has(n.id))return n;
    const view=C.tableClassState(n.table,options.tableClassViews.get(C.rowKey(pg.id,n.id)));
@@ -1847,7 +1853,7 @@ Core.duplicateSelection=(pg,selection)=>Core.insertSelection(pg,Core.captureSele
   const raw=new Map(pg.nodes.map(n=>[n.id,n])),shown=new Map(d.nodes.map(n=>[n.id,n]));
   for(const n of d.nodes)if(n.anchorId&&!n.locked){const h=shown.get(n.anchorId);if(h){n.x=h.x+(n.anchorX||0);n.y=h.y+(n.anchorY||0);}}
   // Linked comments follow their host, but never define a pipeline boundary.
-  for(const e of pg.edges){const r=C.edgeRelationship(pg,e);if(!r?.annotation)continue;const n=shown.get(r.child),h=shown.get(r.parent),o=raw.get(r.child),base=raw.get(r.parent);if(n&&h&&o&&base&&!n.locked&&!n.anchorId){n.x=o.x+(o.offsetX||0)+h.x-base.x-(base.offsetX||0);n.y=o.y+(o.offsetY||0)+h.y-base.y-(base.offsetY||0);}}
+  for(const e of pg.edges){const r=C.edgeRelationship(pg,e,raw);if(!r?.annotation)continue;const n=shown.get(r.child),h=shown.get(r.parent),o=raw.get(r.child),base=raw.get(r.parent);if(n&&h&&o&&base&&!n.locked&&!n.anchorId){n.x=o.x+(o.offsetX||0)+h.x-base.x-(base.offsetX||0);n.y=o.y+(o.offsetY||0)+h.y-base.y-(base.offsetY||0);}}
   d.layoutOffsets=new Map();for(const n of d.nodes){const r=raw.get(n.id);if(r){n.branchSymmetry=r.branchSymmetry;d.layoutOffsets.set(n.id,{x:n.x-r.x-(r.offsetX||0),y:n.y-r.y-(r.offsetY||0)});}}return d;
  }
  function dragPlan(pg,selection,folds=new Set(),mode={}){const plan=prev.dragPlan(pg,selection,expandedFolds(pg,folds),mode),picked=new Set(selection);
@@ -1950,7 +1956,22 @@ Core.duplicateSelection=(pg,selection)=>Core.insertSelection(pg,Core.captureSele
  }
  function busEditAllowed(d,id,axis,beforeIssues){const after={...d,buses:d.buses.map(b=>b.id===id?{...b,axis}:b)},before=beforeIssues||new Set(busGeometryConflicts(d,id));return !busGeometryConflicts(after,id).some(key=>!before.has(key));}
  function normalizeV6(p){prev.normalizeV6(p);for(const pg of p.pages){pg.symmetrySets=(pg.symmetrySets||[]).filter(set=>{const es=pg.edges.filter(e=>set.edges.includes(e.id)),b=es.length&&es.every(e=>e.bus&&e.bus===es[0].bus)&&pg.buses.find(b=>b.id===es[0].bus);if(b&&pg.edges.filter(e=>e.bus===b.id).length===es.length){b.symmetry=b.autoAlign=set.enabled!==false;b.alignGap=set.gap||b.alignGap;b.symmetryAxis=set.axis;b.allowCrossings=set.allowCrossings===true;return false;}return true;});}return p;}
- function convertNode(pg,id,type){if(!['block','decision','comment','label'].includes(type))throw Error('Выберите тип блока');const out=C.clone(pg),n=out.nodes.find(n=>n.id===id);if(!n||!['block','decision','comment','note','label'].includes(n.type)||n.table)throw Error('Таблица и изображение сохраняют свой тип');if(n.editLocked)throw Error('Блок защищён от правки');n.type=type;if(type==='label')delete n.customBlock;return out;}
+ function convertNode(pg,id,type){
+  const types=['block','decision','comment','label','text'],out=C.clone(pg),n=out.nodes.find(n=>n.id===id);
+  if(!types.includes(type))throw Error('Выберите тип блока');
+  if(!n||![...types,'note'].includes(n.type)||n.table)throw Error('Таблица и изображение сохраняют свой тип');
+  if(n.editLocked)throw Error('Блок защищён от правки');
+  if(type==='text'){
+   Object.assign(n,{fill:'transparent',stroke:'transparent'});
+   delete n.shape;delete n.customBlock;delete n.borderStyle;delete n.borderWidth;
+  }else if(n.type==='text'){
+   if(n.fill==='transparent')n.fill='#ffffff';
+   if(n.stroke==='transparent')n.stroke='#a5b2c9';
+  }
+  n.type=type;
+  if(type==='label')delete n.customBlock;
+  return out;
+ }
  function releaseSymmetry(pg,id,kind='set'){const out=C.clone(pg),d=display(pg,new Set(),false,new Set(),{autoSpace:false}),groups=d.symmetryGroups.filter(g=>kind==='bus'?g.bus===id:kind==='condition'?g.id==='condition:'+id:g.id===id),heads=[...new Set(groups.flatMap(g=>g.heads))],ids=new Set(branches(pg,heads,new Set(groups.map(g=>g.parent).filter(Boolean))).flatMap(b=>[...b.ids])),shown=new Map(d.nodes.map(n=>[n.id,n]));
   for(const n of out.nodes)if(ids.has(n.id)&&!n.locked&&!n.anchorId){const v=shown.get(n.id);if(v){n.x=v.x;n.y=v.y;n.offsetX=n.offsetY=0;}}
   if(kind==='bus'){const b=out.buses.find(b=>b.id===id);b.symmetry=b.autoAlign=false;out.symmetrySets=(out.symmetrySets||[]).filter(s=>!s.edges.every(eid=>out.edges.find(e=>e.id===eid)?.bus===id));}else if(kind==='condition')out.nodes.find(n=>n.id===id).branchSymmetry=false;else out.symmetrySets.find(s=>s.id===id).enabled=false;return out;
@@ -2156,6 +2177,7 @@ Core.validatePresentation=function(project){
  for(const m of project.materials||[])if(m.version!==undefined&&(!Number.isSafeInteger(m.version)||m.version<1))throw Error('Некорректная версия материала');
  for(const pg of project.pages||[]){
   for(const n of pg.nodes||[]){
+   for(const key of ['offsetX','offsetY','anchorX','anchorY'])number(n,key,-1e7,1e7);
    const validRect=rect=>rect&&['x','y','w','h'].every(key=>Number.isFinite(rect[key])&&rect[key]>=(['w','h'].includes(key)?0.01:0))&&rect.x+rect.w<=1.00001&&rect.y+rect.h<=1.00001;
    if(n.textField!==undefined&&!validRect(n.textField))throw Error('Некорректное положение основного текста');
    if(n.textFields!==undefined){
@@ -2185,9 +2207,13 @@ Core.validatePresentation=function(project){
    }
   }
   for(const edge of pg.edges||[]){
+   for(const key of ['labelOffsetX','labelOffsetY'])number(edge,key,-1e7,1e7);
+   if(edge.manualRoute!==undefined&&(!Array.isArray(edge.manualRoute)||edge.manualRoute.length>4096||
+    edge.manualRoute.some(point=>!point||!['dx','dy'].every(key=>Number.isFinite(point[key])&&Math.abs(point[key])<=2e7))))throw Error('Некорректные точки ручного маршрута');
    if(edge.labelDisplay!==undefined&&!['text','check','cross'].includes(edge.labelDisplay))throw Error('Некорректный вид подписи связи');
    if(edge.decisionResult!==undefined&&!['yes','no','custom'].includes(edge.decisionResult))throw Error('Некорректный результат условия');
   }
+  for(const bus of pg.buses||[])for(const key of ['axis','offset'])number(bus,key,-1e7,1e7);
   for(const item of [...pg.edges||[],...pg.buses||[],...pg.drawings||[]]){number(item,'width',...Core.presentationRanges.width);number(item,'fontSize',...Core.presentationRanges.fontSize);}
  }
  return project;
@@ -2261,11 +2287,33 @@ Core.labelReadiness=function(pg,id){
  }
  return {total,done};
 };
+Core.acceptsComment=node=>node&&node.type!=='comment'&&!node.junction&&!node.importPoint;
+Core.commentHost=function(pg,node){
+ return node.type==='comment'&&node.commentHost?
+  pg.nodes.find(host=>host.id===node.commentHost&&host!==node&&Core.acceptsComment(host)):null;
+};
+Core.hiddenComment=function(pg,node){
+ return !!(node.commentSourceId&&Core.commentHost(pg,node)?.materials?.includes(node.commentSourceId));
+};
+function commentScene(pg){
+ const hidden=new Set(pg.nodes.filter(n=>Core.hiddenComment(pg,n)).map(n=>n.id));
+ if(!hidden.size)return pg;
+ const attached=new Map();
+ for(const node of pg.nodes)if(node.anchorId){
+  if(!attached.has(node.anchorId))attached.set(node.anchorId,[]);
+  attached.get(node.anchorId).push(node.id);
+ }
+ for(const id of hidden)for(const child of attached.get(id)||[])hidden.add(child);
+ return Core.cleanBuses({...pg,nodes:pg.nodes.filter(n=>!hidden.has(n.id)),
+  edges:pg.edges.filter(edge=>!hidden.has(edge.source)&&!hidden.has(edge.target)).map(edge=>({...edge})),
+  groups:(pg.groups||[]).map(group=>({...group,members:(group.members||[]).filter(id=>!hidden.has(id))}))});
+}
 {
  const display=Core.display,dragPlan=Core.dragPlan,normalize=Core.normalizeV6;
  Core.display=(pg,folds=new Set(),compact=true,folded=new Set(),options={})=>{
   const id=options.labelScope;
   if(!id||!pg.nodes.some(n=>n.id===id&&n.type==='label'))return display(pg,folds,compact,folded,options);
+  pg=commentScene(pg);
   const members=Core.labelMemberIds(pg,id);members.add(id);
   const ids=Core.withInternalJunctions(pg,members);
   const scoped={...pg,nodes:pg.nodes.filter(n=>ids.has(n.id)),edges:pg.edges.filter(e=>ids.has(e.source)&&ids.has(e.target)),groups:[],collapseMode:'nodes'};

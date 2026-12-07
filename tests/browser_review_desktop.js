@@ -86,6 +86,13 @@ function samplePDF(){
   await p.evaluate(async()=>{Studio.change(()=>Studio.state.project.materials.find(m=>m.id==='native-preview-only').nativePath+='-missing.docx');await Studio.openMaterial('native-preview-only')});
   check('N15 packaged viewer keeps a valid PDF preview when its original is missing',await p.locator('.modal iframe').getAttribute('src')===pathToFileURL(preview).href&&(await p.locator('.modal-content').innerText()).includes('Оригинал недоступен'));
   await p.locator('.modal [data-close]').first().click();
+  const mislabeled=path.join(recipient,'materials/notes.pdf');fs.writeFileSync(mislabeled,'Ordinary text');
+  await p.evaluate(async nativePath=>{
+   Studio.change(()=>Studio.state.project.materials.push({id:'mislabeled-pdf',title:'Текстовый файл',kind:'pdf',nativePath,version:1}));
+   await Studio.openMaterial('mislabeled-pdf');
+  },mislabeled);
+  check('Packaged PDF viewer rejects a file with a PDF extension and plain-text bytes',await p.locator('.modal iframe').count()===0&&/нужен PDF-файл/.test(await p.locator('.modal-content').innerText()));
+  await p.locator('.modal [data-close]').first().click();
   const queuedA=path.join(author,'Reports/Queued.html'),queuedB=path.join(recipient,'Queued.html'),beforeSources=await p.evaluate(()=>Studio.state.project.materials.map(m=>[m.id,m.nativePath]));
   await app.evaluate(({dialog},targets)=>{global.reviewTargets=targets;dialog.showSaveDialog=async()=>({canceled:false,filePath:global.reviewTargets.shift()})},[queuedA,queuedB]);
   await p.evaluate(async()=>{await Promise.all([Studio.saveDocument(true),Studio.saveDocument(true)]);await Studio.saveDocument()});

@@ -3,7 +3,7 @@ The default bind is 127.0.0.1. A LAN bind requires STUDIO_PASSWORD.
 For a real deployment put an authenticated HTTPS reverse proxy in front.
 """
 from __future__ import annotations
-import argparse, base64, copy, hashlib, hmac, io, json, math, mimetypes, os, re, secrets, shutil, subprocess, tempfile, threading, time, uuid, zipfile
+import argparse, base64, copy, hashlib, hmac, io, json, mimetypes, os, re, secrets, shutil, subprocess, tempfile, threading, time, uuid, zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from html.parser import HTMLParser
 from pathlib import Path
@@ -71,7 +71,7 @@ def check_presentation(obj):
         if key not in item:return
         value=item[key]
         if legacy_string and isinstance(value,str) and re.fullmatch(r'\s*\d+(?:\.\d+)?\s*',value):value=float(value)
-        if isinstance(value,bool) or not isinstance(value,(int,float)) or not math.isfinite(value) or not low<=value<=high:raise ValueError('Некорректное поле '+key)
+        if isinstance(value,bool) or not isinstance(value,(int,float)) or not low<=value<=high:raise ValueError('Некорректное поле '+key)
         item[key]=value
     def field_rect(rect):
         bounds={'x':0,'y':0,'w':.01,'h':.01}
@@ -84,6 +84,8 @@ def check_presentation(obj):
         for key,limits in bounds.items():number(control,key,*limits)
     for pg in obj.get('pages',[]):
         for n in pg.get('nodes',[]):
+            for key in ('offsetX','offsetY','anchorX','anchorY'):
+                number(n,key,-1e7,1e7)
             number(n,'fontSize',1,1000,True)
             if 'textField' in n:field_rect(n['textField'])
             fields=n.get('textFields',[])
@@ -109,10 +111,20 @@ def check_presentation(obj):
                     for cell in row:
                         if cell:number(cell,'fontSize',1,1000)
         for edge in pg.get('edges',[]):
+            for key in ('labelOffsetX','labelOffsetY'):
+                number(edge,key,-1e7,1e7)
+            if 'manualRoute' in edge:
+                route=edge['manualRoute']
+                if not isinstance(route,list) or len(route)>4096:raise ValueError('Некорректные точки ручного маршрута')
+                for point in route:
+                    if not isinstance(point,dict) or not {'dx','dy'}<=point.keys():raise ValueError('Некорректная точка ручного маршрута')
+                    for key in ('dx','dy'):number(point,key,-2e7,2e7)
             if 'labelDisplay' in edge and edge['labelDisplay'] not in ('text','check','cross'):raise ValueError('Некорректный вид подписи связи')
             if 'decisionResult' in edge and edge['decisionResult'] not in ('yes','no','custom'):raise ValueError('Некорректный результат условия')
         for item in pg.get('edges',[])+pg.get('buses',[])+pg.get('drawings',[]):
             number(item,'width',0,1000);number(item,'fontSize',1,1000)
+        for bus in pg.get('buses',[]):
+            for key in ('axis','offset'):number(bus,key,-1e7,1e7)
 
 def asset_path(asset):
     if not isinstance(asset,str) or not re.fullmatch(r'[a-f0-9]{32}(?:-preview)?',asset):raise ValueError('Некорректный ID файла')
@@ -177,7 +189,7 @@ def check_project(obj):
         for n in p['nodes']:
             for k in ('x','y','w','h'):
                 v=n.get(k)
-                if not isinstance(v,(int,float)) or not (-1e7<v<1e7):raise ValueError('Некорректные координаты')
+                if isinstance(v,bool) or not isinstance(v,(int,float)) or not (-1e7<v<1e7):raise ValueError('Некорректные координаты')
     return obj
 
 class MaterialLinks(HTMLParser):

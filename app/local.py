@@ -4,7 +4,7 @@ The UI remains the portable HTML. Selected sources are opened/read at their actu
 paths; only chosen files and document folders are remembered, not file contents.
 """
 from __future__ import annotations
-import argparse, ctypes, hashlib, hmac, json, mimetypes, os, secrets, subprocess, threading, webbrowser
+import argparse, ctypes, hashlib, hmac, json, mimetypes, os, re, secrets, subprocess, threading, webbrowser
 from ctypes import wintypes
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -171,9 +171,10 @@ class Handler(BaseHTTPRequestHandler):
         if not hmac.compare_digest(query.get('token',[''])[0],self.server.token) or self.headers.get('Sec-Fetch-Site','same-origin') not in ('same-origin','none'):return self.respond(403,{'error':'Нет доступа'})
         try:
             raw=query.get('path',[''])[0];p=self.server.files.resolve({'nativePath':raw});length=p.stat().st_size;start=0;end=max(0,length-1);status=200
+            pdf=query.get('pdf')==['1']
+            if not p.is_file():raise ValueError('По этому пути нет файла')
             value=self.headers.get('Range')
             if value:
-                import re
                 match=re.fullmatch(r'bytes=(\d*)-(\d*)',value)
                 if not match:raise ValueError('Неверный диапазон')
                 a,b=match.groups()
@@ -183,7 +184,10 @@ class Handler(BaseHTTPRequestHandler):
                 status=206
             count=0 if not length else end-start+1
             with p.open('rb') as source:
-                self.send_response(status);self.headers_common("frame-ancestors 'self'; sandbox; default-src 'none'; img-src data:; style-src 'unsafe-inline'" if p.suffix.lower() in ('.html','.htm','.svg') else "frame-ancestors 'self'");self.send_header('Content-Type',mimetypes.guess_type(p.name)[0] or 'application/octet-stream');self.send_header('Content-Length',str(count));self.send_header('Accept-Ranges','bytes')
+                if pdf and (p.suffix.lower()!='.pdf' or not re.match(rb'(?:\xef\xbb\xbf)?[ \t\r\n]*%PDF-[0-9]\.[0-9]',source.read(1024))):
+                    return self.respond(415,{'error':'Для встроенного предпросмотра нужен PDF-файл'})
+                mime='application/pdf' if pdf else mimetypes.guess_type(p.name)[0] or 'application/octet-stream'
+                self.send_response(status);self.headers_common("frame-ancestors 'self'; sandbox; default-src 'none'; img-src data:; style-src 'unsafe-inline'" if p.suffix.lower() in ('.html','.htm','.svg') else "frame-ancestors 'self'");self.send_header('Content-Type',mime);self.send_header('Content-Length',str(count));self.send_header('Accept-Ranges','bytes')
                 if status==206:self.send_header('Content-Range',f'bytes {start}-{end}/{length}')
                 self.end_headers();source.seek(start)
                 while count:

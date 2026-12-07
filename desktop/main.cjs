@@ -1,5 +1,5 @@
 'use strict';
-const {app,BrowserWindow,ipcMain,dialog,shell,Menu}=require('electron'),path=require('node:path'),fs=require('node:fs'),{pathToFileURL}=require('node:url'),{FileBridge,EXTENSIONS,writeAtomic}=require('./file-bridge.cjs');
+const {app,BrowserWindow,ipcMain,dialog,shell,Menu}=require('electron'),path=require('node:path'),fs=require('node:fs'),{pathToFileURL,fileURLToPath}=require('node:url'),{FileBridge,EXTENSIONS,writeAtomic}=require('./file-bridge.cjs');
 const {createEditorURLValidator,isEditorSender}=require('./editor-origin.cjs');
 const {createOfficeViewer,findExecutable}=require('./office-viewer.cjs');
 const {createOfficePreview}=require('./office-preview.cjs');
@@ -89,6 +89,17 @@ if(!app.requestSingleInstanceLock()){app.quit()}else{
     if(!['http:','https:'].includes(u.protocol))throw Error('Нужен HTTP / HTTPS адрес');
     await shell.openExternal(u.href);
     return {opened:true};
+   }
+   if(route==='verify-pdf'){
+    const file=bridge.resolve({nativePath:fileURLToPath(data.url)});
+    if(path.extname(file).toLowerCase()!=='.pdf')throw Error('Для предпросмотра нужен PDF-файл');
+    const handle=await fs.promises.open(file,fs.constants.O_RDONLY|fs.constants.O_NONBLOCK);
+    try{
+     if(!(await handle.stat()).isFile())throw Error('Для предпросмотра нужен PDF-файл');
+     const bytes=Buffer.alloc(1024),{bytesRead}=await handle.read(bytes);
+     if(!/^[ \t\r\n]*%PDF-[0-9]\.[0-9]/.test(bytes.toString('utf8',0,bytesRead).replace(/^\uFEFF/,'')))throw Error('Для предпросмотра нужен PDF-файл');
+     return {url:pathToFileURL(file).href};
+    }finally{await handle.close();}
    }
    if(!['pick','pick-document','pick-folder','pick-save','stat','link','read-document','open','folder','save'].includes(route))throw Error('Неизвестная команда');
    return bridge.command(route,data);

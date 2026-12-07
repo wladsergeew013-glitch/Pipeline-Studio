@@ -3,7 +3,11 @@ const assert=require('node:assert/strict'),{app,deferred,project,page,node,Core:
 const tests=[];const test=(name,run)=>tests.push([name,run]);const turn=()=>new Promise(r=>setImmediate(r));
 const edge=(id,source='a',target='b',extra={})=>({id,source,target,sourcePort:'right',targetPort:'left',arrow:true,label:'OLD',...extra});
 const setup=async(p=project(),server=false)=>{const a=app();a.context.fixture=p;await a.run("activateDocument(fixture,{name:'Test.html',server:"+server+"})");return a};
-const viewer=a=>a.run("materialPreviewDialog=(title,content)=>window.viewer={title,content};document.querySelector=q=>q==='#back-registry'?{}:q==='.modal'?{querySelector:()=>null}:null");
+const viewer=a=>{
+ a.context.AbortSignal=AbortSignal;
+ a.context.fetch=async()=>new Response('%PDF-1.4\nFixture',{headers:{'Content-Type':'application/pdf'}});
+ a.run("materialPreviewDialog=(title,content)=>{currentModal={};window.viewer={title,content};};document.querySelector=q=>q==='#back-registry'?{}:q==='.modal'?{querySelector:()=>null}:null");
+};
 test('N02 actual PDF opening has one guarded registry read',async()=>{
  const p=project();p.materials=[{id:'pdf',kind:'pdf',url:'https://example.test/a.pdf',version:1}];const a=await setup(p,true),gate=deferred();viewer(a);let calls=0;a.context.get=()=>{calls++;return gate.promise};a.run('request=get');const opening=a.run("openMaterial('pdf')");await turn();a.run("change(()=>S.project.materials.push({id:'new',version:1}))");gate.resolve(p.materials);await opening;assert.equal(calls,1);assert.equal(a.run('S.project.materials.length'),2);
 });
@@ -18,6 +22,13 @@ test('N04 bulk presentation bounds match loader bounds without mutating input',(
   const p=page();p[list]=[{...(kind==='node'?node('x'):kind==='edge'?edge('x'):{id:'x'}),[field]:10}];const before=JSON.stringify(p);
   for(const v of [1001,Infinity,NaN])assert.throws(()=>C.bulkPatch(p,{[kind]:['x']},{[field]:v}));assert.equal(JSON.stringify(p),before);assert.equal(C.bulkPatch(p,{[kind]:['x']},{[field]:1000})[list][0][field],1000);
  }
+});
+test('Document geometry accepts numeric offsets and rejects malformed offsets and routes',()=>{
+ const pg=page();pg.nodes[0].offsetX=-25;pg.edges=[edge('e','a','a',{labelOffsetX:3,manualRoute:[{dx:-50,dy:80}]})];
+ assert.doesNotThrow(()=>C.validatePresentation({pages:[pg]}));
+ pg.nodes[0].offsetX='east';assert.throws(()=>C.validatePresentation({pages:[pg]}),/offsetX/);
+ delete pg.nodes[0].offsetX;pg.edges[0].labelOffsetX={};assert.throws(()=>C.validatePresentation({pages:[pg]}),/labelOffsetX/);
+ delete pg.edges[0].labelOffsetX;pg.edges[0].manualRoute[0].dy='north';assert.throws(()=>C.validatePresentation({pages:[pg]}),/маршрута/);
 });
 test('N05 save snapshot flushes the focused inspector field',async()=>{
  const a=await setup();a.run("document.activeElement={closest:()=>true,matches:()=>true,dispatchEvent:()=>change(()=>page().nodes[0].title='VISIBLE')}");const p=await a.run('portableProject()');assert.equal(p.pages[0].nodes[0].title,'VISIBLE');
@@ -47,7 +58,7 @@ test('N14 original native path does not override a preview URL',async()=>{
  const p=project();p.materials=[{id:'m',nativePath:'C:/Original.docx',previewURL:'https://example.test/preview.pdf'}];const a=await setup(p);a.run("window.STUDIO_DESKTOP={call:()=>{throw Error('wrong native role')}}");assert.equal(await a.run("resolveMaterial(mat('m'),true)"),'https://example.test/preview.pdf');
 });
 test('N15 available PDF preview is displayed when the original is missing',async()=>{
- const p=project();p.materials=[{id:'m',title:'Word',kind:'document',path:'missing.docx',previewURL:'https://example.test/preview.pdf'}];const a=await setup(p);viewer(a);a.run("DOC.root={queryPermission:async()=> 'granted',getFileHandle:async()=>{throw new DOMException('missing','NotFoundError')}}");await a.run("openMaterial('m')");assert.match(a.context.window.viewer.content,/<iframe[^>]+preview.pdf/);assert.match(a.context.window.viewer.content,/Оригинал недоступен/);
+ const p=project();p.materials=[{id:'m',title:'Word',kind:'document',path:'missing.docx',previewURL:'https://example.test/preview.pdf'}];const a=await setup(p);viewer(a);a.run("DOC.root={queryPermission:async()=> 'granted',getFileHandle:async()=>{throw new DOMException('missing','NotFoundError')}}");await a.run("openMaterial('m')");assert.match(a.context.window.viewer.content,/<iframe[^>]+src="blob:/);assert.match(a.context.window.viewer.content,/Оригинал недоступен/);
 });
 test('N16 inspector and bulk edits cannot change protected comb branches',async()=>{
  const p=project();p.pages[0].nodes.push(node('b'));p.pages[0].edges=[edge('e','a','b',{bus:'comb'}),edge('f','a','b',{bus:'comb'})];p.pages[0].buses=[{id:'comb',editLocked:true}];const a=await setup(p);a.run("S.selectedEdge='e'");const before=a.run('JSON.stringify(S.project)');a.run("onChange({target:{id:'edge-source-port',value:'top',dataset:{}}});onChange({target:{id:'edge-label',value:'NEW',dataset:{}}})");assert.equal(a.run('JSON.stringify(S.project)'),before);assert.equal(a.run('S.history.length'),0);assert.equal(a.run('S.dirty'),false);assert.equal(C.bulkPatch(p.pages[0],{edge:['e','f']},{label:'NEW'}).edges[0].label,'OLD');
