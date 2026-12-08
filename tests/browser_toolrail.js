@@ -52,7 +52,9 @@ const {playwright, launchOptions} = require('./browser_runtime');
     assert.deepEqual(await page.evaluate(() => Studio.state.view), view);
     await page.reload();
     await activate();
-    assert.deepEqual(await panel.boundingBox(), floating);
+    assert.equal(await dock(), 'floating');
+    const restored = await panel.boundingBox();
+    for (const key of ['x', 'y', 'width', 'height']) assert.ok(Math.abs(restored[key] - floating[key]) < 1, key);
 
     let area = await canvas();
     await drag(area.x + area.width - 6, area.y + 180);

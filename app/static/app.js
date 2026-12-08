@@ -2675,6 +2675,10 @@ async function init(){
  try{try{setUIScale(localStorage.getItem('pipeline-studio:ui-scale'));}catch{}
   try{await idbOpen();}catch{S.volatile=true;}
   S.visibility={...S.visibility,...await dbGet('visibility-v074')};S.dialogSizes=await dbGet('dialog-sizes-v074')||{};S.editModes={...S.editModes,...await dbGet('editing-modes-v5')};S.chrome={...S.chrome,...await dbGet('canvas-chrome')};S.serverAvailable=!!window.STUDIO_SERVER;S.pub=S.serverAvailable?new URLSearchParams(location.search).get('view'):null;
+  try{
+   const savedToolrail=JSON.parse(localStorage.getItem(toolrailStorageKey));
+   if(savedToolrail&&Object.hasOwn(toolrailPositions,savedToolrail.dock))S.chrome.toolrail=savedToolrail;
+  }catch{}
   const data=$('script#pipeline-document[type="application/json"]');
   if(data){await openStandaloneDocument(data);return;}
   if(window.STUDIO_DOCUMENT&&window.SEED){await activateDocument(window.SEED,{readOnly:true,direct:true});return;}
@@ -2933,6 +2937,7 @@ const toolrailPositions={
  left:['Слева','dockLeft'],right:['Справа','dockRight'],top:['Сверху','dockTop'],
  bottom:['Снизу','dockBottom'],floating:['Свободно','dockFloating']
 };
+const toolrailStorageKey='pipeline-studio:toolrail';
 const toolrailFraction=value=>Number.isFinite(value)?Math.min(1,Math.max(0,value)):0;
 function toolrailLayout(){
  const saved=S.chrome.toolrail||{};
@@ -2955,6 +2960,8 @@ function applyToolrailLayout(){
 }
 function setToolrailLayout(update){
  S.chrome.toolrail={...toolrailLayout(),...update};
+ // Persist before the page can unload during an immediate reload.
+ try{localStorage.setItem(toolrailStorageKey,JSON.stringify(S.chrome.toolrail));}catch{}
  applyToolrailLayout();dbPut('canvas-chrome',S.chrome).catch(()=>{});
 }
 function toolrailPlacementMenu(anchor){
