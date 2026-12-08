@@ -255,7 +255,8 @@ async function checkInspectorControls(){
   await p.mouse.move(x,y);await p.mouse.down();await p.mouse.move(x+delta,y,{steps:5});await p.mouse.up();
  };
  await toggle.click();
- check('The Panels menu lists the three panels and respects the project feature',await menu.locator('input').count()===3&&await option('readiness').isDisabled());
+ check('The Panels menu lists tools and the three inspector panels and respects the project feature',
+  await menu.locator('[data-show-inspector-panel]').count()===3&&await menu.locator('[data-show-toolrail]').isChecked()&&await option('readiness').isDisabled());
  await toggle.click();await menu.waitFor({state:'hidden'});
  await p.evaluate(()=>Studio.change(()=>Studio.state.project.settings={features:{development:true}}));
  await tab('readiness').click();

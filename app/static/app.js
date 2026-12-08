@@ -2763,6 +2763,13 @@ Object.assign(UI_ICONS,{
  viewRibbon:'<rect x="3" y="6" width="18" height="12" rx="3"/><path d="M7 10v4m4-4v4m4-4 3 2-3 2"/>',
  symbol:'<path d="M3 16v3h7v-2.7a7 7 0 1 1 4 0V19h7v-3"/>',
  animation:'<path d="M2 12h4l3-7 4 14 3-7h6"/>',
+ toolrail:'<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16M6 8h.1M6 12h.1M6 16h.1"/>',
+ toolrailGrip:'<path stroke-width="2.5" d="M9 6h.1M15 6h.1M9 12h.1M15 12h.1M9 18h.1M15 18h.1"/>',
+ dockLeft:'<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M8 4v16"/>',
+ dockRight:'<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M16 4v16"/>',
+ dockTop:'<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18"/>',
+ dockBottom:'<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 15h18"/>',
+ dockFloating:'<rect x="6" y="6" width="12" height="12" rx="2"/><path d="M3 8V3h5m8 0h5v5m0 8v5h-5m-8 0H3v-5"/>',
  blockLibrary:'<path d="m3 7 3-3h9l3 3v9h-5m-10 0V7Zm9 7 3-3h6v9h-9z"/>'
 });
 function command(a,icon,title,text='',cls=''){return `<button type="button" data-action="${a}" class="ui-command ${cls}" title="${esc(title)}" aria-label="${esc(title)}">${uiIcon(icon)}${text?`<span class="command-caption">${text}</span>`:''}</button>`;}
@@ -2783,7 +2790,15 @@ Object.assign(S,{editModes:{edges:true,centers:true,ports:false,connections:true
 function readerLayout(){return S.readOnly&&DOC.direct;}
 function renderShell(){
  $('#app').innerHTML=`<div id="topbar-host"><header class="topbar"><button type="button" class="brand brand-home" id="topbar-toggle"><span class="logo">${uiIcon('chain')}</span><span><strong>Pipeline Studio <span class="version-tag">${RELEASE}</span></strong></span></button><div class="project-head"><strong id="project-title"></strong><div class="project-meta"><button id="page-trigger" class="page-trigger" data-action="pages" title="Страницы документа"></button><span id="save-status" class="save-status"></span></div></div><div id="top-actions" class="row"></div></header></div>
- <main class="workspace"><section class="center"><div class="canvas-wrap"><div id="stage"><div id="world"><div id="frames"></div><svg id="edges"></svg><svg id="ink"></svg><div id="nodes"></div><svg id="guides"></svg><svg id="source-leaders"><rect class="source-outline-probe" aria-hidden="true"/><g></g></svg><svg id="connection-preview" aria-hidden="true"><path vector-effect="non-scaling-stroke"/><circle id="connection-junction-preview" hidden/></svg><div id="connection-ghost" aria-hidden="true" hidden></div></div></div><div id="tools" class="toolrail"></div><div id="label-scope" class="label-scope" hidden></div><div id="mode-popover" hidden></div>
+ <main class="workspace"><section class="center"><div class="canvas-wrap"><div id="stage"><div id="world"><div id="frames"></div><svg id="edges"></svg><svg id="ink"></svg><div id="nodes"></div><svg id="guides"></svg><svg id="source-leaders"><rect class="source-outline-probe" aria-hidden="true"/><g></g></svg><svg id="connection-preview" aria-hidden="true"><path vector-effect="non-scaling-stroke"/><circle id="connection-junction-preview" hidden/></svg><div id="connection-ghost" aria-hidden="true" hidden></div></div></div>
+ <div id="toolrail-area" class="toolrail-area"><div id="toolrail-panel" class="toolrail-panel">
+  <div class="toolrail-controls">
+   <button id="toolrail-grip" type="button" aria-label="Размещение ленты инструментов" aria-expanded="false" aria-controls="toolrail-placement-menu">${uiIcon('toolrailGrip')}</button>
+   <button id="toolrail-close" type="button" class="close-button" title="Закрыть ленту инструментов" aria-label="Закрыть ленту инструментов">${uiIcon('close')}</button>
+  </div>
+  <div id="tools" class="toolrail" role="toolbar" aria-label="Инструменты схемы"></div>
+ </div></div>
+ <div id="label-scope" class="label-scope" hidden></div><div id="mode-popover" hidden></div>
  <div id="connection-controls" class="connection-notice" aria-label="Построение связи" hidden>
   <div class="connection-notice-head">${uiIcon('chain')}<span id="connect-status" role="status"></span>
    <button type="button" id="cancel-connection" title="Прервать построение" aria-label="Прервать построение">${uiIcon('close')}</button>
@@ -2821,6 +2836,7 @@ function renderShell(){
  stage.addEventListener('pointermove',e=>{if(sourceLeaderPick)updateSourceLeaderPick(e);else if(S.pendingPort&&!S.portGesture)trackConnectionPointer(e);});
  stage.addEventListener('pointerleave',()=>{S.connectionPointer=null;renderConnectionPreview();});
  bindInspectorResize($('.workspace'));
+ bindToolrail($('#toolrail-area'),$('.canvas-footer'));
  $('#inspector-fold').onclick=toggleInspectorSections;
  $('#inspector-categories').onclick=e=>openInspectorCategories(e.currentTarget);
  $('#connection-controls').addEventListener('click',e=>{
@@ -2913,6 +2929,126 @@ function bindInspectorResize(workspace){
  });
  observe.observe(panel);
 }
+const toolrailPositions={
+ left:['Слева','dockLeft'],right:['Справа','dockRight'],top:['Сверху','dockTop'],
+ bottom:['Снизу','dockBottom'],floating:['Свободно','dockFloating']
+};
+const toolrailFraction=value=>Number.isFinite(value)?Math.min(1,Math.max(0,value)):0;
+function toolrailLayout(){
+ const saved=S.chrome.toolrail||{};
+ return {dock:Object.hasOwn(toolrailPositions,saved.dock)?saved.dock:'left',
+  x:toolrailFraction(saved.x),y:toolrailFraction(saved.y),hidden:saved.hidden===true,fixed:saved.fixed===true};
+}
+function positionToolrail(panel,{dock,x,y}){
+ const atX=dock==='left'?0:dock==='right'?1:x,atY=dock==='top'?0:dock==='bottom'?1:y;
+ panel.dataset.dock=dock;
+ panel.style.left=atX*100+'%';panel.style.top=atY*100+'%';
+ panel.style.transform=`translate(${-atX*100}%,${-atY*100}%)`;
+ $('#tools',panel).setAttribute('aria-orientation',['top','bottom'].includes(dock)?'horizontal':'vertical');
+}
+function applyToolrailLayout(){
+ const panel=$('#toolrail-panel');if(!panel)return;
+ const layout=toolrailLayout(),{hidden,fixed}=layout;
+ panel.hidden=hidden;panel.toggleAttribute('data-fixed',fixed);
+ positionToolrail(panel,layout);
+ $('#toolrail-grip',panel).title=fixed?'Положение зафиксировано. Нажмите для настройки':'Перетащите ленту или нажмите, чтобы выбрать положение';
+}
+function setToolrailLayout(update){
+ S.chrome.toolrail={...toolrailLayout(),...update};
+ applyToolrailLayout();dbPut('canvas-chrome',S.chrome).catch(()=>{});
+}
+function toolrailPlacementMenu(anchor){
+ if(canvasMenu?.el.id==='toolrail-placement-menu')return closeCanvasMenu(true);
+ const {dock,fixed}=toolrailLayout(),{left,bottom}=anchor.getBoundingClientRect();
+ const buttons=Object.entries(toolrailPositions).map(([id,[label,icon]])=>
+  contextCommand(label,icon,`data-toolrail-dock="${id}" aria-pressed="${id===dock}"`)).join('');
+ const menu=openCanvasMenu('toolrail-placement-menu',buttons+
+  `<label class="inspector-panel-option toolrail-pin"><input type="checkbox" data-toolrail-fixed ${fixed?'checked':''}><span>Зафиксировать положение</span></label>`,left,bottom+5,()=>anchor.focus());
+ menu.setAttribute('role','group');menu.setAttribute('aria-label','Размещение ленты');
+ canvasMenu.anchor=anchor;anchor.setAttribute('aria-expanded','true');
+ canvasMenu.onClose=()=>anchor.setAttribute('aria-expanded','false');
+ menu.onclick=e=>{
+  const choice=e.target.closest('[data-toolrail-dock]')?.dataset.toolrailDock;
+  if(!choice)return;
+  const floating=choice==='floating';
+  setToolrailLayout({dock:choice,x:floating ? .3 : 0,y:floating ? .2 : 0});
+  closeCanvasMenu(true);
+ };
+ $('[data-toolrail-fixed]',menu).onchange=e=>setToolrailLayout({fixed:e.target.checked});
+ $('[aria-pressed=true]',menu)?.focus({preventScroll:true});
+}
+function bindToolrail(area,footer){
+ const panel=$('#toolrail-panel',area),grip=$('#toolrail-grip',panel),inspector=$('#right-panel');
+ let drag=null,skipClick=false;
+ const observer=new ResizeObserver(()=>{
+  if(!area.isConnected){observer.disconnect();return;}
+  const canvas=area.parentElement.getBoundingClientRect(),right=inspector.getBoundingClientRect();
+  const overlap=right.width?Math.max(0,canvas.right-right.left):0;
+  area.style.setProperty('--toolrail-inspector-overlap',Math.min(overlap,Math.max(0,canvas.width-112))+'px');
+  area.style.setProperty('--toolrail-footer-height',footer.getBoundingClientRect().height+'px');
+ });
+ for(const element of [area.parentElement,inspector,footer])observer.observe(element);
+ function measureGrip(){
+  const rail=panel.getBoundingClientRect(),handle=grip.getBoundingClientRect();
+  return {width:rail.width,height:rail.height,
+   x:handle.left-rail.left+drag.grabX,y:handle.top-rail.top+drag.grabY};
+ }
+ function preview(e){
+  if(!drag.moved){
+   if(Math.hypot(e.clientX-drag.x,e.clientY-drag.y)<5)return;
+   drag.moved=true;closeCanvasMenu();area.classList.add('is-dragging');
+  }
+  const bounds=area.getBoundingClientRect();
+  const x=e.clientX-bounds.left,y=e.clientY-bounds.top;
+  const distances={left:Math.abs(x),right:Math.abs(bounds.width-x),top:Math.abs(y),bottom:Math.abs(bounds.height-y)};
+  const snapDistance=36,current=panel.dataset.dock;
+  let dock=current,grab=measureGrip();
+  // Keep the edge while the pointer follows the grip, even when the grip is far from that edge.
+  const gripDistances={left:grab.x,right:grab.width-grab.x,top:grab.y,bottom:grab.height-grab.y};
+  const releaseDistance=Math.max(snapDistance,gripDistances[current]||0)+14;
+  if(current==='floating'||distances[current]>releaseDistance){
+   const [side,distance]=Object.entries(distances).reduce((nearest,edge)=>edge[1]<nearest[1]?edge:nearest);
+   dock=distance<=snapDistance?side:'floating';
+  }
+  if(dock!==current){panel.dataset.dock=dock;grab=measureGrip();}
+  const width=bounds.width-grab.width,height=bounds.height-grab.height;
+  const position={dock,x:width>0?toolrailFraction((x-grab.x)/width):0,y:height>0?toolrailFraction((y-grab.y)/height):0};
+  positionToolrail(panel,position);
+  area.dataset.snap=dock;
+  return position;
+ }
+ grip.onpointerdown=e=>{
+  if(e.button!==0||drag)return;
+  skipClick=false;
+  if(toolrailLayout().fixed)return;
+  const box=grip.getBoundingClientRect();
+  drag={id:e.pointerId,x:e.clientX,y:e.clientY,grabX:e.clientX-box.left,grabY:e.clientY-box.top,moved:false};
+  grip.focus({preventScroll:true});grip.setPointerCapture(e.pointerId);
+ };
+ grip.onpointermove=e=>{if(drag?.id===e.pointerId)preview(e);};
+ function finish(e){
+  if(!drag||drag.id!==e.pointerId)return;
+  const position=e.type==='pointerup'?preview(e):null;
+  skipClick=drag.moved;drag=null;area.classList.remove('is-dragging');delete area.dataset.snap;
+  if(position)setToolrailLayout(position);else applyToolrailLayout();
+ }
+ grip.onpointerup=grip.onpointercancel=grip.onlostpointercapture=finish;
+ grip.onkeydown=e=>{
+  if(e.key!=='Escape'||!drag)return;
+  e.preventDefault();e.stopPropagation();
+  const pointerId=drag.id;finish({type:'pointercancel',pointerId});
+  if(grip.hasPointerCapture(pointerId))grip.releasePointerCapture(pointerId);
+ };
+ grip.onclick=e=>{
+  if(skipClick&&e.detail>0){skipClick=false;return;}
+  toolrailPlacementMenu(grip);
+ };
+ $('#toolrail-close',panel).onclick=()=>{
+  closeCanvasMenu();setToolrailLayout({hidden:true});
+  $('#top-actions [data-action=inspector-panels]')?.focus({preventScroll:true});
+ };
+ applyToolrailLayout();
+}
 function applyPanelState(){
  const workspace=$('.workspace');if(!workspace)return;
  const hasPanels=visibleInspectorPanels().length>0,hidden=S.rightHidden||!hasPanels;
@@ -2933,7 +3069,9 @@ function setInspectorPanelVisible(id,visible){
 }
 function inspectorPanelsMenu(anchor){
  if(canvasMenu?.el.id==='inspector-panels-menu'){closeCanvasMenu(true);return;}
- const items=Object.entries(inspectorPanels).map(([id,{title,icon}])=>{
+ const includeTools=anchor.dataset.action==='inspector-panels'&&!readerLayout();
+ const toolsOption=includeTools?`<label class="inspector-panel-option toolrail-option"><input type="checkbox" data-show-toolrail ${toolrailLayout().hidden?'':'checked'}>${uiIcon('toolrail')}<span>Инструменты</span></label>`:'';
+ const items=toolsOption+Object.entries(inspectorPanels).map(([id,{title,icon}])=>{
   const available=inspectorPanelAvailable(id);
   const hint=id==='readiness'&&!available?'<small>Включите в настройках проекта</small>':'';
   return `<label class="inspector-panel-option"><input type="checkbox" data-show-inspector-panel="${id}" ${available?'':'disabled'} ${available&&S.chrome.inspectorPanels?.[id]!==false?'checked':''}>${uiIcon(icon)}<span>${title}${hint}</span></label>`;
@@ -2941,13 +3079,16 @@ function inspectorPanelsMenu(anchor){
  const {right,bottom}=anchor.getBoundingClientRect();
  const menu=openCanvasMenu('inspector-panels-menu',items,right-220,bottom+5,()=>anchor.focus());
  menu.setAttribute('role','group');
- menu.setAttribute('aria-label','Правые панели');
+ menu.setAttribute('aria-label',includeTools?'Панели':'Правые панели');
  canvasMenu.anchor=anchor;
  if(anchor.dataset.action==='inspector-panels'){
   anchor.setAttribute('aria-expanded','true');
   canvasMenu.onClose=()=>anchor.setAttribute('aria-expanded','false');
  }
- menu.onchange=e=>setInspectorPanelVisible(e.target.dataset.showInspectorPanel,e.target.checked);
+ menu.onchange=e=>{
+  if(e.target.hasAttribute('data-show-toolrail'))setToolrailLayout({hidden:!e.target.checked});
+  else setInspectorPanelVisible(e.target.dataset.showInspectorPanel,e.target.checked);
+ };
  $('input:not(:disabled)',menu)?.focus({preventScroll:true});
 }
 function renderTop(){
@@ -5991,7 +6132,24 @@ function groupToolRail(rail){
   controls.className='toolrail-buttons';controls.append(...buttons);group.append(label,controls);return group;
  }));
 }
-function renderTools(){v076RenderTools();const rail=$('#tools');if(!rail)return;if(S.readOnly){groupToolRail(rail);return;}rail.querySelector('[data-tool=emoji]')?.remove();const labelTool=document.createElement('button');labelTool.dataset.tool='label';labelTool.title='Кулиса';labelTool.setAttribute('aria-label',labelTool.title);labelTool.className=S.tool==='label'?'active':'';labelTool.innerHTML=uiIcon('label');rail.querySelector('[data-tool=text]')?.after(labelTool);const custom=!!S.placement?.node.customBlock;if(custom)rail.querySelector('[data-tool="'+S.tool+'"]')?.classList.remove('active');rail.querySelector('[data-tool=block]')?.insertAdjacentHTML('afterend',command('block-library','blockLibrary','Пользовательские блоки','',custom?'active':''));const b=document.createElement('button');b.dataset.tool='painter';b.className=S.tool==='painter'?'active':'';b.title='Копировать свойства';b.setAttribute('aria-label',b.title);b.innerHTML=uiIcon('painter');rail.querySelector('[data-tool="pan"]')?.after(b);groupToolRail(rail);}
+function renderTools(){
+ const rail=$('#tools');if(!rail)return;
+ const {scrollLeft,scrollTop}=rail;
+ v076RenderTools();
+ if(!S.readOnly){
+  rail.querySelector('[data-tool=emoji]')?.remove();
+  const add=(tool,title,after)=>{
+   const button=document.createElement('button');button.type='button';button.dataset.tool=tool;
+   button.title=title;button.setAttribute('aria-label',title);button.className=S.tool===tool?'active':'';
+   button.innerHTML=uiIcon(tool);rail.querySelector(`[data-tool="${after}"]`)?.after(button);
+  };
+  add('label','Кулиса','text');add('painter','Копировать свойства','pan');
+  const custom=!!S.placement?.node.customBlock;
+  if(custom)rail.querySelector('[data-tool="'+S.tool+'"]')?.classList.remove('active');
+  rail.querySelector('[data-tool=block]')?.insertAdjacentHTML('afterend',command('block-library','blockLibrary','Пользовательские блоки','',custom?'active':''));
+ }
+ groupToolRail(rail);rail.scrollTo(scrollLeft,scrollTop);
+}
 async function setTool(t){if(readerLayout())return;if(moveCommand)cancelMoveCommand();cancelCanvasGesture();sourceLeaderSelection=null;stopSourceLeader();if(S.pendingPort||S.portGesture||S.addingBusPair)cancelConnectionCommand();if(S.tool==='painter'&&t!=='painter'){S.propertyPainter.source=null;$$('.painter-source').forEach(el=>el.classList.remove('painter-source'));}
  if(t==='painter'){if(S.readOnly)return;finishQuickEdit();stopPlacement();S.tool=t;S.pendingPort=null;renderTools();renderInspector();$('#stage').style.cursor='copy';return;}return v076SetTool(t);}
 function painterTarget(target){const td=target.closest('[data-table-cell]'),el=target.closest('[data-node]');

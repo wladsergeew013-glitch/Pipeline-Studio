@@ -25,6 +25,7 @@ if '--browser' in sys.argv:
     subprocess.run(['node',str(B/'tests/browser_legacy_notes.js')],cwd=B,check=True)
     subprocess.run(['node',str(B/'tests/browser_comment_sources.js')],cwd=B,check=True)
     subprocess.run(['node',str(B/'tests/browser_reader_export.js')],cwd=B,check=True)
+    subprocess.run(['node',str(B/'tests/browser_toolrail.js')],cwd=B,check=True)
     subprocess.run(['node',str(B/'tests/browser_v072.js')],cwd=B,check=True)
     subprocess.run(['node',str(B/'tests/browser_labels_tasks.js')],cwd=B,check=True)
     subprocess.run(['node',str(B/'tests/browser_copy_between_sheets.js')],cwd=B,check=True)
