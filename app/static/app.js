@@ -257,7 +257,7 @@ function v4SetTool(t){if(S.readOnly&&!['select','pan'].includes(t))return;if(t==
 async function legacyOnAppClick(e){
  try{
   const tool=e.target.closest('[data-tool]');if(tool)return setTool(tool.dataset.tool);
-  const pp=e.target.closest('[data-page]');if(pp){switchPage(Number(pp.dataset.page));S.selected.clear();S.selectedEdge=null;S.selectedDrawing=null;S.selectedDrawings?.clear();S.selectedBuses?.clear();S.search='';render();fit();return;}
+  const pp=e.target.closest('[data-page]');if(pp)return visitSheet(Number(pp.dataset.page));
   const ge=e.target.closest('[data-edit-group]');if(ge)return groupEditor(ge.dataset.editGroup);const tg=e.target.closest('[data-toggle-group]');if(tg)return toggleGroup(tg.dataset.toggleGroup);
   const focus=e.target.closest('[data-focus]');if(focus)return focusNode(focus.dataset.focus);
   const om=e.target.closest('[data-open-material]');if(om)return openMaterial(om.dataset.openMaterial);
@@ -1690,7 +1690,7 @@ function legacyShowNodeMaterials(n,kind){const ms=(n.materials||[]).map(mat).fil
 async function legacyOpenMaterial(id){
  if(S.server){try{if(!S.readOnly)await save();const latest=S.pub?(await request('/api/published/'+encodeURIComponent(S.pub))).materials:await request('/api/materials');S.project.materials=latest;}catch(err){toast(err.message,8000);return;}}
  const m=mat(id);if(!m)return toast('Материал не найден');
- if(m.kind==='page'||m.url?.startsWith('data:page/id,')){const pid=m.url.split(',')[1],index=S.project.pages.findIndex(p=>p.id===pid);if(index<0)return toast('Связанная страница отсутствует');closeModal();switchPage(index);S.selected.clear();render();fit();return;}
+ if(m.kind==='page'||m.url?.startsWith('data:page/id,')){const pid=m.url.split(',')[1],index=S.project.pages.findIndex(p=>p.id===pid);if(index<0)return toast('Связанная страница отсутствует');closeModal();visitSheet(index);return;}
  const url=assetURL(m),preview=m.previewAsset?assetURL(m,true):m.previewMaterial?assetURL(mat(m.previewMaterial)):null;
  if(!url&&!preview)return modal(m.title,'<div class="notice warn">Файл недоступен. Откройте реестр и замените файл, либо импортируйте проект вместе с материалами.</div>','',true);
  let content='';const meta=`<p class="muted">${esc(m.filename||m.kind)} · версия ${m.version||1}${m.size?' · '+(m.size/1024/1024).toFixed(1)+' МБ':''}</p>`;
@@ -1732,7 +1732,7 @@ async function importFile(){
    try{
     const old=C.clone(S.project),revision=S.project.revision;
     if(S.server&&p.portableAssets){for(const m of p.materials||[]){const originalId=m.id;for(const key of ['asset','previewAsset']){const aid=m[key];if(!aid||!p.portableAssets[aid])continue;const blob=dataBlob(p.portableAssets[aid]);const file=new File([blob],key==='previewAsset'?'preview.pdf':m.filename||'file',{type:blob.type});const uploaded=await request('/api/upload',{method:'POST',headers:{'X-File-Name':encodeURIComponent(file.name)},body:file});m[key]=uploaded.asset;}m.id=originalId;}}
-    S.history.push(old);S.redo=[];S.project=p;S.project.revision=revision;const existing=new Map(old.materials.map(m=>[m.id,m]));for(const m of p.materials||[])existing.set(m.id,m);S.project.materials=[...existing.values()];S.pageIndex=0;S.selected.clear();S.collapsed={};await hydrateAssets();changed();render();fit();await save();toast('Проект импортирован');
+    S.history.push(old);S.redo=[];DOC.sheetViews.clear();S.project=p;S.project.revision=revision;const existing=new Map(old.materials.map(m=>[m.id,m]));for(const m of p.materials||[])existing.set(m.id,m);S.project.materials=[...existing.values()];S.pageIndex=0;S.selected.clear();S.collapsed={};await hydrateAssets();changed();render();fit();await save();toast('Проект импортирован');
    }catch(err){toast(err.message,9000);}
   });
  }catch(err){toast(err.message,9000);}
@@ -1928,7 +1928,7 @@ async function applicationSettings(){
 function nativeSource(m,preview=false){return {nativePath:preview?m.previewNativePath:m.nativePath,path:materialPath(m,preview),documentPath:DOC.nativePath||''};}
 async function nativeSourceURL(m,preview=false){const info=await nativeCall('stat',nativeSource(m,preview));if(info.state!=='ok')throw Error(info.detail+': '+info.nativePath);if(desktopAvailable())return info.fileURL;return '/native/content?path='+encodeURIComponent(info.nativePath)+'&token='+encodeURIComponent(window.STUDIO_NATIVE.token)+'&v='+info.lastModified;}
 function originalFileHelp(m){const parent=registryReturn();modal('Открыть исходный файл',`<p><strong>${esc(m.title||m.filename)}</strong></p><p>Откройте этот HTML в <strong>Pipeline Studio</strong> и выберите оригинал источника. Приложение сможет открыть его в системной программе и показать в папке.</p><p class="muted">PDF, видео и картинки можно просматривать и в браузере.</p>`,'',true);currentModal.onDismiss=()=>restoreRegistry(parent);}
-let DOC={key:null,name:'',handle:null,root:null,files:new Map(),sessionFiles:new Map(),urls:new Map(),direct:false,exportedAt:0};
+let DOC={sheetViews:new Map(),key:null,name:'',handle:null,root:null,files:new Map(),sessionFiles:new Map(),urls:new Map(),direct:false,exportedAt:0};
 let finishInitialization;const editorReady=new Promise(resolve=>finishInitialization=resolve);
 let recentDocuments=[];
 let documentOpenVersion=0;
@@ -1963,6 +1963,17 @@ function serverSnapshot(doc){
  const p=applyServerBases(doc,documentSnapshot());
  p.deletedMaterials=(p.deletedMaterials||[]).filter(m=>doc.materialBases.has(m.id)).map(m=>({...m,version:doc.materialBases.get(m.id)}));return p;
 }
+// Sheet views belong to the open document, independent of edits and sheet order.
+// Isolating a frame has its own back stack and must not replace the full-sheet view.
+function rememberSheetView(){
+ if(!S.labelScope)DOC.sheetViews.set(page().id,{...S.view});
+}
+function defaultSheetView(){return {x:60,y:60,z:1};}
+function visitSheet(index){
+ switchPage(index);
+ render();
+ if(!DOC.sheetViews.has(page().id))fit();
+}
 function switchPage(index){
  hidePasteBar();S.cursor=null;
  if(!Number.isInteger(index)||!S.project?.pages[index])throw Error('Страница не найдена');
@@ -1970,7 +1981,11 @@ function switchPage(index){
  stopMoveCommand();cancelCanvasGesture();stopSourceLeader();
  sourceLeaderSelection=null;
  commitActiveEditors();resetConnectionCommand();S.drag=null;S.connectionCycle=null;S.selectedSegment=null;stopPlacement();
- S.selected.clear();S.selectedEdges.clear();S.selectedDrawings?.clear();S.selectedBuses?.clear();S.selectedEdge=S.selectedBus=S.selectedDrawing=null;S.search='';S.labelScope=null;S.pageIndex=index;
+ S.selected.clear();S.selectedEdges.clear();S.selectedDrawings?.clear();S.selectedBuses?.clear();S.selectedEdge=S.selectedBus=S.selectedDrawing=null;S.search='';
+ rememberSheetView();
+ S.labelScope=null;S.pageIndex=index;
+ const view=DOC.sheetViews.get(page().id);
+ S.view=view?{...view}:defaultSheetView();
 }
 function historySnapshot(){const p=documentSnapshot();sourceHistory.set(p,{doc:DOC,view:{...S.view},files:new Map(DOC.sessionFiles),handles:new Map(DOC.sourceHandles||[])});return p;}
 Object.assign(S,{home:false,leftHidden:false,rightHidden:false,selectedEdges:new Set(),selectedBus:null,pendingPort:null,iconEdit:false,selectedIcon:0});
@@ -2110,7 +2125,7 @@ async function activateDocument(project,{name='',handle=null,key=null,server=fal
   }
   if(token!==documentOpenVersion)return;
  }
- const next={key:key||C.uid('doc'),name,handle,root:null,files:new Map(),sessionFiles:new Map(),urls:new Map(),sourceHandles:new Map(),direct,editableHTML,browserURL,exportedAt:0,nativePath,nativeDigest,importDigest,serverRevision:server?prepared.revision:undefined,materialBases:new Map(server?prepared.materials.map(m=>[m.id,m.baseVersion??m.version??1]):[])};
+ const next={sheetViews:new Map(),key:key||C.uid('doc'),name,handle,root:null,files:new Map(),sessionFiles:new Map(),urls:new Map(),sourceHandles:new Map(),direct,editableHTML,browserURL,exportedAt:0,nativePath,nativeDigest,importDigest,serverRevision:server?prepared.revision:undefined,materialBases:new Map(server?prepared.materials.map(m=>[m.id,m.baseVersion??m.version??1]):[])};
  if(key){next.handle=handle||await dbGet('handle:'+key)||null;next.root=await dbGet('root:'+key)||null;const rec=(await dbGet('recent-v3')||[]).find(r=>r.key===key);next.path=rec?.path||'';next.folderName=rec?.folderName||next.root?.name||'';next.nativePath=nativePath||rec?.nativePath||'';next.nativeDigest=nativeDigest||rec?.nativeDigest||'';next.exportedAt=rec?.exportedAt||0;next.importDigest=importDigest||rec?.importDigest||'';}
  if(path)next.path=path;
  if(next.nativePath)next.path=next.nativePath;if(direct&&location.protocol==='file:')next.path=decodeURIComponent(location.pathname).replace(/^\/([A-Za-z]:)/,'$1');
@@ -2119,7 +2134,7 @@ async function activateDocument(project,{name='',handle=null,key=null,server=fal
  const assets=new Map(),discard=()=>{for(const u of assets.values())URL.revokeObjectURL(u);};
  try{await hydrateAssets(prepared,server,assets);if(token!==documentOpenVersion)return discard();stopMoveCommand();cancelCanvasGesture();stopSourceLeader();commitActiveEditors();while(S.dirty&&!S.readOnly){await save();if(token!==documentOpenVersion)return discard();}}catch(e){discard();throw e;}
  closeFilePopover();closeNodeStatus();stopPlacement();finishEdgeLabel(false);closeModal();clearTimeout(saveTimer);for(const u of DOC.urls.values())URL.revokeObjectURL(u);for(const u of liveAssets.values())URL.revokeObjectURL(u);DOC=next;liveAssets=assets;diagramClipboard=null;
- S.project=prepared;S.cursor=null;S.connectionVariant=null;S.crossingMode='dot';S.connectionBlockChoice='';S.connectionBlockTemplate=null;S.recentBlocks=[];S.sourceOptions=null;S.labelScope=null;S.inspectorTab='properties';S.server=server;S.readOnly=readOnly;S.locked=readOnly;S.home=false;S.view={x:60,y:60,z:1};S.pageIndex=Math.max(0,Math.min(prepared.pages.length-1,prepared.viewState?.page||0));
+ S.project=prepared;S.cursor=null;S.connectionVariant=null;S.crossingMode='dot';S.connectionBlockChoice='';S.connectionBlockTemplate=null;S.recentBlocks=[];S.sourceOptions=null;S.labelScope=null;S.inspectorTab='properties';S.server=server;S.readOnly=readOnly;S.locked=readOnly;S.home=false;S.view=defaultSheetView();S.pageIndex=Math.max(0,Math.min(prepared.pages.length-1,prepared.viewState?.page||0));
  S.history=[];S.redo=[];S.selected=new Set();S.selectedEdges=new Set();S.selectedEdge=S.selectedBus=S.selectedDrawing=null;S.selectedDrawings?.clear();S.selectedBuses?.clear();resetConnectionCommand();S.materialChecks=new Map();S.popover=null;S.guides=[];S.iconEdit=false;S.placement=null;S.addingBusPair=null;S.search='';S.folded=foldedTables(prepared);S.tableClassViews=new Map();S.collapsed=Object.fromEntries(Object.entries(prepared.viewState?.collapsed||{}).map(([k,v])=>[k,new Set(v)]));S.tool='select';S.quickCell=null;quickEdit=null;S.connectionCycle=null;if(S.propertyPainter)S.propertyPainter.source=null;
  S.collapsedRows=rows;S.rowControls=rowControls;S.compact=prepared.viewState?.compact!==false;S.dirty=false;S.fileDirty=!readOnly&&(fileDirty||!name||(project.schemaVersion||1)<3);renderShell();render();fit();if(!readOnly){S.dirty=true;await save();}return prepared;
 }
@@ -2550,6 +2565,7 @@ function v3RenderInspector(){
 }
 function checkpoint(){if(S.readOnly)return;S.history.push(historySnapshot());if(S.history.length>80)S.history.shift();S.redo=[];}
 function restoreHistory(p){
+ rememberSheetView();
  const previousPage=page().id;
  const rev=S.project.revision,selection=[...S.selected],edge=S.selectedEdge,bus=S.selectedBus,iconEdit=S.iconEdit;
  S.project=p;S.project.revision=rev;if(S.server)applyServerBases(DOC,S.project);S.pageIndex=Math.max(0,Math.min(p.pages.length-1,p.viewState?.page??0));S.compact=p.viewState?.compact??S.compact;const sources=sourceHistory.get(p);if(sources?.doc===DOC){DOC.sessionFiles=new Map(sources.files);DOC.sourceHandles=new Map(sources.handles);}for(const u of DOC.urls.values())URL.revokeObjectURL(u);DOC.urls.clear();S.collapsedRows=Object.fromEntries(Object.entries(p.viewState?.collapsedRows||{}).map(([k,v])=>[k,new Set(v)]));
@@ -2598,7 +2614,7 @@ async function onAppClick(e){
  const sheetLink=e.target.closest('[data-node-sheet]');
  if(sheetLink){openSheet(sheetLink.dataset.nodeSheet);return;}
  const pageChoice=e.target.closest('[data-footer-page]');
- if(pageChoice){const index=+pageChoice.dataset.footerPage;if(index!==S.pageIndex){switchPage(index);render();fit();}return;}
+ if(pageChoice){const index=+pageChoice.dataset.footerPage;if(index!==S.pageIndex)visitSheet(index);return;}
  const inspectorTab=e.target.closest('[data-inspector-tab]');
  if(inspectorTab){S.inspectorTab=inspectorTab.dataset.inspectorTab;renderInspector();inspectorTab.focus();return;}
  const classToggle=e.target.closest('[data-table-class-toggle]');
@@ -2862,7 +2878,7 @@ function targetSheet(node){
 function openSheet(id){
  const index=S.project.pages.findIndex(pg=>pg.id===id);
  if(index<0||index===S.pageIndex)return;
- switchPage(index);render();fit();
+ visitSheet(index);
 }
 let diagramClipboard;
 function cutElements(selection){
@@ -3518,7 +3534,7 @@ async function v5OpenMaterial(id,sizeKey,parent,current){
  if(m.kind==='page'||m.url?.startsWith('data:page/id,')){
   const pid=(m.url||'').split(',')[1],index=S.project.pages.findIndex(p=>p.id===pid),same=index===S.pageIndex;
   modal('Переход на страницу',`<p class="material-long-title">${esc(m.title)}</p><div class="notice">Это внутренняя ссылка, а не файл. ${index<0?'Связанная страница отсутствует.':same?'Вы уже на этой странице. Камера не перемещалась.':'Страница: '+esc(S.project.pages[index].title)}</div>`,index>=0&&!same?'<button id="go-material-page" class="primary">Перейти на страницу</button>':'',true);
-  if($('#go-material-page'))$('#go-material-page').onclick=()=>{closeModal();switchPage(index);S.selected.clear();render();fit();};return;
+  if($('#go-material-page'))$('#go-material-page').onclick=()=>{closeModal();visitSheet(index);};return;
  }
  let url='',preview='',error='',previewError='';try{url=await resolveMaterial(m);}catch(e){if(e.name==='AbortError')return;error=e.message;}
  if(!current())return;
@@ -4687,7 +4703,7 @@ function inspectorPanelAvailable(id){
  if(id==='readiness')return featureEnabled('development');
  return id==='properties';
 }
-Object.assign(S,{editModes:{construction:true,intersections:false,allowLines:true,allowThrough:true,allowOverlap:true,edges:true,centers:true,ports:false,connections:true,resizeAxes:false,grid:false,gridSize:20,ortho:false,moveChain:false,shared:false},chrome:{top:false,commands:false,view:false},popover:null,guides:[],addingBus:null,connectionMode:'edge',materialChecks:new Map()});
+Object.assign(S,{editModes:{construction:true,intersections:false,showPorts:true,allowLines:true,allowThrough:true,allowOverlap:true,edges:true,centers:true,ports:false,connections:true,resizeAxes:false,grid:false,gridSize:20,ortho:false,moveChain:false,shared:false},chrome:{top:false,commands:false,view:false},popover:null,guides:[],addingBus:null,connectionMode:'edge',materialChecks:new Map()});
 function readerLayout(){return S.readOnly&&DOC.direct;}
 function renderShell(){
  $('#app').innerHTML=`<div id="topbar-host"><header class="topbar"><button type="button" class="brand brand-home" id="topbar-toggle"><span class="logo">${uiIcon('chain')}</span><span><strong>Pipeline Studio <span class="version-tag">${RELEASE}</span></strong></span></button><div class="project-head"><strong id="project-title"></strong><div class="project-meta"><button id="page-trigger" class="page-trigger" data-action="pages" title="Страницы документа"></button><span id="save-status" class="save-status"></span></div></div><div id="top-commands" role="toolbar" aria-label="Команды редактора"></div><div id="top-actions" class="row"></div></header></div>
@@ -5197,7 +5213,7 @@ function requestSheetRemoval(id,back){
    S.project=next;
    delete S.collapsed[id];delete S.collapsedRows[id];
   });
-  if(active)fit();
+  if(active&&!DOC.sheetViews.has(page().id))fit();
   toast('Лист «'+pg.title+'» удалён. Ctrl+Z — вернуть');
  });
 }
@@ -5210,7 +5226,7 @@ function pagesDialog(){
  </div>`).join('');
  modal('Листы документа',`<div class="stack pages-dialog">${rows}</div>`,S.readOnly?'':`<button id="pages-add">${uiIcon('zoomIn')} Новый лист</button>`,true);
  const dialog=$('.modal');
- $$('[data-switch-page]',dialog).forEach(b=>b.onclick=()=>{closeModal();switchPage(Number(b.dataset.switchPage));render();fit();});
+ $$('[data-switch-page]',dialog).forEach(b=>b.onclick=()=>{closeModal();visitSheet(Number(b.dataset.switchPage));});
  $$('[data-rename-sheet]',dialog).forEach(b=>b.onclick=()=>renameSheet(b.dataset.renameSheet,pagesDialog));
  $$('[data-delete-sheet]',dialog).forEach(b=>b.onclick=()=>requestSheetRemoval(b.dataset.deleteSheet,pagesDialog));
  if($('#pages-add'))$('#pages-add').onclick=()=>{closeModal();v3Action('new-page');};
@@ -6470,10 +6486,11 @@ function blockTextFields(n){
 }
 function nodeHTML(n,print=false,pg=page()){
  if(n.type==='label')return labelNodeHTML(n,print,pg);
+ const showPorts=workModeEnabled('showPorts')&&!print&&!S.readOnly&&!n.editLocked&&!n._ghost;
  if(n.junction||n.importPoint){
   const pending=S.pendingPort?.node===n.id;
   const title=n.importPoint?'Открытый конец связи':'Узел соединения';
-  const add=print||S.readOnly||n.editLocked?'':C.visiblePorts(n,pg.edges).map(p=>{
+  const add=!showPorts?'':C.visiblePorts(n,pg.edges).map(p=>{
    const selected=pending&&S.pendingPort.port===p.side,help='Связь от узла · '+portLabels[p.side]+(p.through?' · опорная линия':'');
    const [dx,dy]={left:[-1,0],right:[1,0],top:[0,-1],bottom:[0,1]}[p.side];
    const offset=(n.junctionSize||7)/2+12;
@@ -6493,7 +6510,7 @@ function nodeHTML(n,print=false,pg=page()){
  const rect=n.textField,areaStyle=rect?fieldRectStyle(rect,n):safe?`width:${safe.x*100}%;height:${safe.y*100}%;left:${50+(safe.offsetX||0)*100}%;top:${50+(safe.offset||0)*100}%`:'';
  const symbolImage=n.type==='image'?symbolArtwork(n.symbolImage):null;
  const body=isTable?tableBodyHTML(n):n.type==='image'?(symbolImage?`<img class="photo symbol-image" draggable="false" alt="${esc(n.symbolImage)}" src="${symbolImage}">`:`<img class="photo" draggable="false" alt="${esc(n.title)}" src="${esc(assetURL(mat(n.imageMaterial)))}">`):`<div data-block-field="main" class="node-text-area ${rect?'node-text-field':safe?'node-text-inset':''}" style="justify-content:${vertical};${areaStyle}"><div class="node-label" style="text-align:${esc(n.align||'center')};font-weight:${n.bold?'700':'400'};font-style:${n.italic?'italic':'normal'};${n.underline?'text-decoration:underline;':''}">${label(n)}</div></div>`;
- const ports=print||S.readOnly||n.editLocked||n._ghost?[]:C.visiblePorts(n,page().edges);
+ const ports=showPorts?C.visiblePorts(n,pg.edges):[];
  const active=ports.length&&S.selectedEdge&&page().edges.find(e=>e.id===S.selectedEdge);
  if(active&&!S.pendingPort)for(const role of ['source','target']){
   if(active[role]!==n.id||!active[role+'PortOffset'])continue;
@@ -6501,7 +6518,7 @@ function nodeHTML(n,print=false,pg=page()){
   if(handle){handle.x=p.x;handle.y=p.y;}
  }
  const tableSides=isTable&&!n.tableFolded;
- const handles=print||S.readOnly||n.editLocked||n._ghost?'':ports.map(p=>`<span ${p.rowId?'data-port-row="'+n.table.rowIds.indexOf(p.rowId)+'"':p.colId?'data-port-column="'+esc(p.colId)+'"':tableSides&&['left','right'].includes(p.side)?'data-whole-table="'+esc(p.side)+'"':''} role="button" tabindex="0" class="port ${portNearHandle(n,p)?'near-handle':''} ${p.occupied?'occupied':'free'} ${p.rowId?'row-port':''} ${S.pendingPort?.node===n.id&&C.samePort(n,S.pendingPort.port,p.id)?'pending':''}" data-port="${esc(p.id)}" data-owner="${esc(n.id)}" aria-label="${esc(portDescription(n,p))}" title="${esc(portDescription(n,p))} · ${p.occupied?'занят':'свободен'}" style="left:${p.x*n.w-portInset}px;top:${p.y*n.h-portInset}px">+</span>`).join('')+(!n.locked&&(!n.autoSize||n.table)?n.table?`<span class="resize" data-resize="${esc(n.id)}" title="Двойной щелчок — авторазмер таблицы"></span>`:nodeResizeHandles(n,nodeResizeSides):'');
+ const handles=ports.map(p=>`<span ${p.rowId?'data-port-row="'+n.table.rowIds.indexOf(p.rowId)+'"':p.colId?'data-port-column="'+esc(p.colId)+'"':tableSides&&['left','right'].includes(p.side)?'data-whole-table="'+esc(p.side)+'"':''} role="button" tabindex="0" class="port ${portNearHandle(n,p)?'near-handle':''} ${p.occupied?'occupied':'free'} ${p.rowId?'row-port':''} ${S.pendingPort?.node===n.id&&C.samePort(n,S.pendingPort.port,p.id)?'pending':''}" data-port="${esc(p.id)}" data-owner="${esc(n.id)}" aria-label="${esc(portDescription(n,p))}" title="${esc(portDescription(n,p))} · ${p.occupied?'занят':'свободен'}" style="left:${p.x*n.w-portInset}px;top:${p.y*n.h-portInset}px">+</span>`).join('')+(!n.locked&&(!n.autoSize||n.table)?n.table?`<span class="resize" data-resize="${esc(n.id)}" title="Двойной щелчок — авторазмер таблицы"></span>`:nodeResizeHandles(n,nodeResizeSides):'');
  const attached=(S.visibility.icons||print?n.icons||[]:[]).map((ic,i)=>`<span class="icon-object ${picked&&!S.readOnly?'icon-editable':''} ${picked&&S.selectedIcon===i&&S.iconEdit?'icon-picked':''}" data-icon-index="${i}" data-icon-node="${esc(n.id)}" style="left:${ic.x??Math.max(0,n.w-(ic.w||36)-8)}px;top:${ic.y??Math.max(0,n.h-(ic.h||36)-8)}px;width:${ic.w||36}px;height:${ic.h||ic.w||36}px"><img draggable="false" class="attached-icon" src="${esc(iconSource(ic))}" alt="${esc(ic.glyph||ic.label||'Изображение')}" style="object-position:${['left','right'].includes(ic.imageAlign)?ic.imageAlign:'center'} ${['top','bottom'].includes(ic.imageVerticalAlign)?ic.imageVerticalAlign:'center'}" title="Перетащите иконку; размер — за нижний правый угол">${picked&&S.iconEdit&&!S.readOnly?'<span class="icon-size-grip" data-icon-resize="true"></span>':''}</span>`).join('');
  const badges=!print&&badgeIds.length?sourceBadgeHTML(n,badgeIds,sourcePosition):'';
  const toggle=!print&&!n._ghost&&(n.collapsible||foldsTableBody(n))
@@ -7845,7 +7862,7 @@ function openCommentPreview(hit,parent=registryReturn(),sizeKey=null){
  if(edit)edit.onclick=()=>{
   if(S.readOnly||node.editLocked||!S.project.pages.includes(pg)||!pg.nodes.includes(node))return;
   closeModal();
-  if(page()!==pg){switchPage(S.project.pages.indexOf(pg));render();fit();}
+  if(page()!==pg)visitSheet(S.project.pages.indexOf(pg));
   editText(node);
  };
 }
@@ -7921,7 +7938,7 @@ async function openMaterial(id,parent=registryReturn()){
   return jumpToNode(m.target);
  }
  if(m.kind==='cell')return jumpToCell(m.target);
- if(m.kind==='page'||m.url?.startsWith('data:page/id,')){const pid=m.target?.pageId||m.url?.split(',')[1],index=S.project.pages.findIndex(p=>p.id===pid);if(index<0)return toast('Связанная страница отсутствует');closeModal();closeFilePopover();switchPage(index);S.selected.clear();S.selectedEdges.clear();S.selectedEdge=S.selectedBus=S.selectedDrawing=null;S.selectedDrawings?.clear();S.selectedBuses?.clear();render();fit();return;}
+ if(m.kind==='page'||m.url?.startsWith('data:page/id,')){const pid=m.target?.pageId||m.url?.split(',')[1],index=S.project.pages.findIndex(p=>p.id===pid);if(index<0)return toast('Связанная страница отсутствует');closeModal();closeFilePopover();visitSheet(index);return;}
  if(m.kind==='document'&&!m.previewPath&&!m.previewNativePath&&!m.previewURL&&!m.previewMaterial&&!m.previewAsset){
   return canPreviewOffice(m)?openOfficePreview(m,ctx,sizeKey,parent):materialExternal(id);
  }
@@ -9228,7 +9245,8 @@ function v078RenderInspector(){
 // individual choices when suspending the group, including across launches.
 const workModes={
  construction:{title:'Построение',icon:()=>uiIcon('magnet')},
- intersections:{title:'Пересечения',icon:()=>crossingIcon('bridge')}
+ intersections:{title:'Пересечения',icon:()=>crossingIcon('bridge')},
+ showPorts:{title:'Порты',icon:()=>uiIcon('showPorts'),toggleOnly:true}
 };
 function constructionModes(){return S.editModes?.construction===false?{}:S.editModes||{};}
 function intersectionRules(){
@@ -9236,11 +9254,15 @@ function intersectionRules(){
  return m?.intersections?{lines:m.allowLines,through:m.allowThrough,blocks:m.allowOverlap}:undefined;
 }
 function effectiveCrossing(){return intersectionRules()?.lines===false?'avoid':S.crossingMode||'dot';}
-function modeControls(){
- return Object.entries(workModes).map(([key,{title,icon}])=>`<span class="mode-control">
-  <button type="button" data-mode-switch="${key}" aria-label="${title}" title="${title} · включить или выключить" aria-pressed="${!!S.editModes[key]}">${icon()}</button>
-  <button type="button" data-mode-settings="${key}" title="Настроить «${title}»" aria-label="Настроить «${title}»" aria-expanded="false" aria-haspopup="dialog">${uiIcon('chevronDown')}</button>
- </span>`).join('');
+function workModeEnabled(key){
+ return key==='showPorts'?S.editModes.showPorts!==false:!!S.editModes[key];
+}
+function modeControls({rail=false}={}){
+ return Object.entries(workModes).map(([key,{title,icon,toggleOnly}])=>{
+  const hint=toggleOnly?'Показывать порты блоков, таблиц и узлов':title+' · включить или выключить'+(rail?' · ПКМ — настройки':'');
+  const settings=rail||toggleOnly?'':`<button type="button" data-mode-settings="${key}" title="Настроить «${title}»" aria-label="Настроить «${title}»" aria-expanded="false" aria-haspopup="dialog">${uiIcon('chevronDown')}</button>`;
+  return `<span class="mode-control"><button type="button" data-mode-switch="${key}" aria-label="${title}" title="${hint}" aria-pressed="${workModeEnabled(key)}">${icon()}</button>${settings}</span>`;
+ }).join('');
 }
 function handleWorkMode(e){
  const button=e.target.closest('[data-mode-switch],[data-mode-settings]');
@@ -9249,11 +9271,16 @@ function handleWorkMode(e){
  const key=button.dataset.modeSwitch||button.dataset.modeSettings;
  if(button.dataset.modeSettings||e.type==='contextmenu')return openModeSettings(key,button);
  closeCanvasMenu();
- S.editModes[key]=!S.editModes[key];saveWorkModes();
+ S.editModes[key]=!workModeEnabled(key);
+ if(key==='showPorts'){
+  highlightPortTarget(null);
+  renderScene();
+ }
+ saveWorkModes();
 }
 function saveWorkModes(){
  dbPut('editing-modes-v5',S.editModes).catch(()=>toast('Не удалось запомнить режимы в этом профиле.'));
- for(const button of $$('[data-mode-switch]'))button.setAttribute('aria-pressed',!!S.editModes[button.dataset.modeSwitch]);
+ for(const button of $$('[data-mode-switch]'))button.setAttribute('aria-pressed',workModeEnabled(button.dataset.modeSwitch));
  if($('#drawing-ortho'))$('#drawing-ortho').checked=!!constructionModes().ortho;
  if(S.pendingPort){renderCrossingChoice();renderConnectionPreview();}
  transform();
@@ -9264,8 +9291,8 @@ function setConstructionOption(key,checked){
  saveWorkModes();
 }
 function openModeSettings(key,button){
- if(S.readOnly||!workModes[key])return;
- button||=$$('[data-mode-settings="'+key+'"]').find(el=>el.getClientRects().length);
+ if(S.readOnly||!workModes[key]||workModes[key].toggleOnly)return;
+ button||=$$('[data-mode-settings="'+key+'"],#tools [data-mode-switch="'+key+'"]').find(el=>el.getClientRects().length);
  if(canvasMenu?.anchor===button&&canvasMenu?.el.id===key+'-settings')return closeCanvasMenu(true);
  closePopover();
  const mode=workModes[key],snap=key==='construction';
@@ -9346,7 +9373,7 @@ function renderTools(){
   }
  }
  groupToolRail(rail);
- if(!S.readOnly)rail.querySelector('[data-tool=pan]')?.insertAdjacentHTML('afterend',modeControls());
+ if(!S.readOnly)rail.querySelector('[data-tool=pan]')?.insertAdjacentHTML('afterend',modeControls({rail:true}));
  rail.scrollTo(scrollLeft,scrollTop);renderTopCommands(rail);renderCommandOptions();
 }
 async function setTool(t){if(readerLayout())return;hidePasteBar();if(moveCommand)cancelMoveCommand();cancelCanvasGesture();sourceLeaderSelection=null;stopSourceLeader();if(S.pendingPort||S.portGesture||S.addingBusPair)cancelConnectionCommand();if(S.tool==='painter'&&t!=='painter'){S.propertyPainter.source=null;$$('.painter-source').forEach(el=>el.classList.remove('painter-source'));}
@@ -10607,6 +10634,7 @@ function versionProperties(panel,n){
 
 Object.assign(UI_ICONS,{
  move:UI_ICONS.pan,
+ showPorts:'<path d="M5 10V6h5m4 0h5v4m0 4v4h-5m-4 0H5v-4"/><circle cx="5" cy="12" r="2"/><circle cx="19" cy="12" r="2"/><circle cx="12" cy="6" r="2"/><circle cx="12" cy="18" r="2"/>',
  pan:'<path d="M7.5 12V5a1.5 1.5 0 0 1 3 0v5-7a1.5 1.5 0 0 1 3 0v7-5.5a1.5 1.5 0 0 1 3 0V11 7a1.5 1.5 0 0 1 3 0v7c0 5-2.7 8-7.2 8-3.1 0-4.8-1.6-6.2-4l-3.6-6a1.8 1.8 0 0 1 2.8-2.1l2.2 2.7"/>',
  text:'<path stroke-width="2.2" d="M4.5 8V4.5h15V8M12 5v15M8.5 20h7"/>',
  painter:'<path d="m14 7 4.2-4.2a2.1 2.1 0 0 1 3 3L17 10m-5-5 7 7M14 7 4 17l-1 4 4-1 10-10M8 13l3 3"/>',

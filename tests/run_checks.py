@@ -37,6 +37,7 @@ if '--browser' in sys.argv:
     subprocess.run(['node',str(B/'tests/browser_v072.js')],cwd=B,check=True)
     subprocess.run(['node',str(B/'tests/browser_labels_tasks.js')],cwd=B,check=True)
     subprocess.run(['node',str(B/'tests/browser_copy_between_sheets.js')],cwd=B,check=True)
+    subprocess.run(['node',str(B/'tests/browser_sheet_views.js')],cwd=B,check=True)
     subprocess.run(['node',str(B/'tests/browser_blocks_sdk.js')],cwd=B,check=True)
     subprocess.run(['node',str(B/'tests/browser_v073.js')],cwd=B,check=True)
     subprocess.run(['node',str(B/'tests/browser_v074.js')],cwd=B,check=True)
@@ -58,6 +59,7 @@ if '--materials' in sys.argv:
     subprocess.run(['node',str(B/'tests/browser_local_materials.js')],cwd=B,check=True,env=test_env)
 if '--desktop' in sys.argv:
     subprocess.run(['node',str(B/'tests/browser_desktop_exit.js')],cwd=B,check=True)
+    subprocess.run(['node',str(B/'tests/browser_sheet_views.js'),'--desktop'],cwd=B,check=True)
     subprocess.run(['node',str(B/'tests/browser_branches.js'),'--desktop'],cwd=B,check=True)
     subprocess.run(['node',str(B/'tests/browser_drawio.js'),'--desktop'],cwd=B,check=True)
     subprocess.run(['node',str(B/'tests/browser_review_desktop.js')],cwd=B,check=True)

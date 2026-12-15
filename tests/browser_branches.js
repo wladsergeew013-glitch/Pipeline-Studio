@@ -238,25 +238,39 @@ const table=(id,x,y)=>block(id,x,y,{w:300,type:'table',title:'Предварит
   console.log('PASS Live colour while dragging, HEX, Esc, one undo per palette, frames, multi-selection and block/table drafts');
 
   const switches=key=>'[data-mode-switch="'+key+'"]';
-  const settings=key=>'[data-mode-settings="'+key+'"]';
   const modes=()=>p.evaluate(()=>({...Studio.state.editModes,tool:Studio.state.tool,pending:Studio.state.pendingPort?.node}));
   const preference=async(key,name,value)=>{
-   await click('#tools '+settings(key));
+   await el('#tools '+switches(key)).click({button:'right'});
    await el('#mode-'+name).setChecked(value);
    await press('Escape');
   };
   const collisionDoc=doc([block('left',150,150),block('right',350,150)]);
   await reset(collisionDoc);await active(['left']);
   assert.equal(await el('#dock [data-action=align-menu]').count(),0);
-  assert.equal(await el('#tools .toolrail-group[aria-label=Режимы] [data-mode-switch]').count(),2);
-  assert.equal(await el('#top-commands [data-mode-switch]').count(),2);
+  assert.equal(await el('#tools .toolrail-group[aria-label=Режимы] [data-mode-switch]').count(),3);
+  assert.equal(await el('#tools [data-mode-settings]').count(),0);
+  assert.equal(await el('#top-commands [data-mode-switch]').count(),3);
+  assert.equal(await el('#top-commands [data-mode-settings]').count(),2);
+  const railPort=el('#tools '+switches('showPorts')),topPort=el('#top-commands '+switches('showPorts'));
+  const portMarkers=el('#nodes [data-port]');
+  const count=await portMarkers.count();assert(count>0);
   const initial=await model(),history=await p.evaluate(()=>Studio.state.history.length);
   await click('#tools [data-tool=marquee]');
+  const before=await modes();
+  await topPort.click();
+  assert.equal(await portMarkers.count(),0);
+  assert.equal(await railPort.getAttribute('aria-pressed'),'false');
+  assert.deepEqual(await modes(),{...before,showPorts:false});
+  await railPort.click();
+  assert.equal(await topPort.getAttribute('aria-pressed'),'true');
+  assert.equal(await portMarkers.count(),count);
   await click('#tools '+switches('intersections'));await click('#top-commands '+switches('construction'));
   assert.equal((await modes()).tool,'marquee');
   assert.equal(await el('#top-commands '+switches('intersections')).getAttribute('aria-pressed'),'true');
   assert.equal(await el('#tools '+switches('construction')).getAttribute('aria-pressed'),'false');
-  await click('#tools '+settings('intersections'));
+  await el('#tools '+switches('intersections')).click({button:'right'});
+  const menuBox=await el('#intersections-settings').boundingBox(),railBox=await el('#toolrail-panel').boundingBox();
+  assert(menuBox.x>=railBox.x+railBox.width,'settings open beside the vertical strip');
   await el('#mode-allowOverlap').uncheck();
   await shot('#intersections-settings','intersections');
   await press('Escape');assert.equal((await modes()).tool,'marquee');
@@ -326,6 +340,7 @@ const table=(id,x,y)=>block(id,x,y,{w:300,type:'table',title:'Предварит
   assert.equal(await dragMode(true),256);assert.equal(await dragMode(false),247);
   assert.equal(await dragMode(true),256);
   if(!desktop){
+   await topPort.click();
    await p.setViewportSize({width:710,height:600});
    await click('#top-commands [data-top-menu]:visible >> nth=0');
    await el('#top-tool-menu button').filter({hasText:'Настроить «Построение»'}).click();
@@ -334,6 +349,7 @@ const table=(id,x,y)=>block(id,x,y,{w:300,type:'table',title:'Предварит
    await press('Escape');
    await p.reload();await p.waitForSelector('#home-new');
    assert.equal((await modes()).gridSize,32);assert.equal((await modes()).allowOverlap,false);
+   assert.equal((await modes()).showPorts,false);
    assert((await modes()).construction&&!(await modes()).intersections);
   }
   console.log('PASS Construction grid, disabling and restoring snapping, narrow settings and profile persistence');

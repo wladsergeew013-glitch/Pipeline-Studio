@@ -1798,17 +1798,15 @@ body.window-overlay .table-fullscreen .modal.table-dialog{position:relative;inse
 
 /* Independent modes on the tool strip and in the header. */
 .mode-control{display:flex;align-items:center;flex:none;border-radius:6px;overflow:hidden}
-.toolrail[aria-orientation=vertical] .mode-control{flex-direction:column}
 :is(.toolrail,.top-group) .mode-control:has([aria-pressed=true]){background:#e8ecff;color:#394bc3}
 :is(.toolrail,.top-group) .mode-control button{border:0;border-radius:4px;color:inherit;background:transparent}
 :is(.toolrail,.top-group) .mode-control button:is(:hover,[aria-expanded=true]){background:#dce3ff;color:#3042bc}
 .mode-control button:focus-visible{outline-offset:-2px}
-#tools .mode-control [data-mode-settings],.topbar #top-commands .top-group .mode-control [data-mode-settings]{
+.topbar #top-commands .top-group .mode-control [data-mode-settings]{
  min-width:15px;width:15px;min-height:28px;height:28px;padding:0;display:grid;place-items:center
 }
 #tools[aria-orientation=vertical] .mode-control [data-mode-switch]{height:28px;min-height:28px;padding:5px}
-#tools[aria-orientation=vertical] .mode-control [data-mode-settings]{min-height:14px;height:14px;width:32px}
-#tools .mode-control [data-mode-settings] .ui-icon,#top-commands .mode-control [data-mode-settings] .ui-icon{height:13px;width:13px}
+#top-commands .mode-control [data-mode-settings] .ui-icon{height:13px;width:13px}
 #tools[aria-orientation=vertical] .mode-control+.mode-control{margin-top:2px}
 .work-mode-settings{width:min(336px,calc((100vw - 16px)/var(--ui-scale,1)));min-width:0;padding:0;gap:0;overscroll-behavior:contain}
 .work-mode-settings :is(.work-mode-title,.work-mode-option){display:flex;align-items:center;gap:12px;cursor:pointer;margin:0;text-align:left;line-height:1.35;color:#243758;font-size:13px}
