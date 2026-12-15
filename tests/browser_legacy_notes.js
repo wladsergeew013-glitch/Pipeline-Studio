@@ -6,14 +6,14 @@ const note=(id,x)=>({id,type:'note',title:'Тестовое примечание
  await p.goto(pathToFileURL(path.join(B,'Pipeline-Studio.html')).href);await p.waitForSelector('#home-new');
  const reset=async d=>p.evaluate(async d=>{await Studio.activateDocument(d);Studio.state.selected=new Set([d.pages[0].nodes[0].id]);Studio.render()},d);
  await reset(doc);ok('Legacy note exposes type conversion beside its inspector heading',await p.locator('.node-type-field #node-type').count()===1&&(await p.locator('#node-type strong').innerText()).includes('Примечание'));
- const before=await p.evaluate(()=>JSON.stringify(Studio.state.project.pages[0]));await p.locator('#node-type').click();await p.locator('#block-function').selectOption('comment');await p.locator('#block-type-apply').click();ok('Legacy note immediately gains the folded comment outline',await p.locator('[data-node="n1"] .comment-shape').count()===1&&await p.locator('#node-type strong').innerText()==='Комментарий');
+ const before=await p.evaluate(()=>JSON.stringify(Studio.state.project.pages[0]));await p.locator('#node-type').click();await p.locator('[data-block-kind=comment]').click();await p.locator('#block-type-apply').click();ok('Legacy note immediately gains the folded comment outline',await p.locator('[data-node="n1"] .comment-shape').count()===1&&await p.locator('#node-type strong').innerText()==='Комментарий');
  ok('Legacy conversion keeps formatting text coordinates materials and connections',await p.evaluate(before=>{const a=JSON.parse(before),b=Studio.state.project.pages[0];a.nodes[0].type='comment';return JSON.stringify(a)===JSON.stringify(b)},before));await p.keyboard.press('Control+z');ok('Undo restores the original note and its original outline',await p.evaluate(before=>JSON.stringify(Studio.state.project.pages[0])===before,before)&&await p.locator('[data-node="n1"] .comment-shape').count()===0);
  await p.evaluate(()=>{Studio.state.selected=new Set(['n1','n2']);Studio.render()});ok('Several legacy notes expose the same bulk type selector',await p.locator('[data-bulk-key=type]').count()===1);await p.locator('[data-bulk-key=type]').selectOption('comment');ok('Bulk conversion gives every selected note a folded outline',await p.locator('.comment-shape').count()===2);await p.keyboard.press('Control+z');ok('One undo restores all bulk-converted notes',await p.evaluate(()=>Studio.state.project.pages[0].nodes.every(n=>n.type==='note')));
  await reset({...doc,pages:[{...doc.pages[0],nodes:[{...doc.pages[0].nodes[0],editLocked:true},doc.pages[0].nodes[1]]}]});ok('Protected legacy note keeps a disabled type control',await p.locator('#node-type').isDisabled());
- const reference=process.env.STUDIO_NOTE_REFERENCE;if(reference&&fs.existsSync(reference)){const original=JSON.parse(fs.readFileSync(reference,'utf8'));for(let i=0;i<original.pages.length;i++){const ids=original.pages[i].nodes.filter(n=>n.type==='note').slice(0,2).map(n=>n.id);if(!ids.length)continue;await p.evaluate(async({d,i})=>{await Studio.activateDocument(d);Studio.state.pageIndex=i;Studio.state.collapsed={};Studio.render()}, {d:original,i});for(const id of ids){await p.evaluate(id=>Studio.focusNode(id),id);const prior=await p.evaluate(()=>JSON.stringify(Studio.state.project.pages[Studio.state.pageIndex]));await p.locator('#node-type').click();await p.locator('#block-function').selectOption('comment');await p.locator('#block-type-apply').click();ok('Private reference note gains folded shape without losing its data',await p.locator('[data-node="'+id+'"] .comment-shape').count()===1&&await p.evaluate(({prior,id})=>{const a=JSON.parse(prior),b=Studio.state.project.pages[Studio.state.pageIndex];a.nodes.find(n=>n.id===id).type='comment';return JSON.stringify(a)===JSON.stringify(b)},{prior,id}));await p.keyboard.press('Control+z');}}}
+ const reference=process.env.STUDIO_NOTE_REFERENCE;if(reference&&fs.existsSync(reference)){const original=JSON.parse(fs.readFileSync(reference,'utf8'));for(let i=0;i<original.pages.length;i++){const ids=original.pages[i].nodes.filter(n=>n.type==='note').slice(0,2).map(n=>n.id);if(!ids.length)continue;await p.evaluate(async({d,i})=>{await Studio.activateDocument(d);Studio.state.pageIndex=i;Studio.state.collapsed={};Studio.render()}, {d:original,i});for(const id of ids){await p.evaluate(id=>Studio.focusNode(id),id);const prior=await p.evaluate(()=>JSON.stringify(Studio.state.project.pages[Studio.state.pageIndex]));await p.locator('#node-type').click();await p.locator('[data-block-kind=comment]').click();await p.locator('#block-type-apply').click();ok('Private reference note gains folded shape without losing its data',await p.locator('[data-node="'+id+'"] .comment-shape').count()===1&&await p.evaluate(({prior,id})=>{const a=JSON.parse(prior),b=Studio.state.project.pages[Studio.state.pageIndex];a.nodes.find(n=>n.id===id).type='comment';return JSON.stringify(a)===JSON.stringify(b)},{prior,id}));await p.keyboard.press('Control+z');}}}
  await reset(doc);
  await p.locator('#node-type').click();
- await p.locator('#block-function').selectOption('decision');
+ await p.locator('[data-block-kind=decision]').click();
  await p.getByText('Круг',{exact:true}).click();
  await p.locator('.modal-overlay').click({position:{x:4,y:4}});
  ok('Shape dialog ignores clicks on the overlay',await p.getByRole('dialog',{name:'Тип и форма блока'}).isVisible());
@@ -31,7 +31,7 @@ const note=(id,x)=>({id,type:'note',title:'Тестовое примечание
  await p.locator('#text-edit').fill('Набросок');
  await p.locator('#text-edit').selectText();
  await p.locator('.modal-overlay').click({position:{x:4,y:4}});
- ok('Click outside keeps the text draft and dialog',await p.locator('#text-edit').inputValue()==='Набросок');
+ ok('Click outside keeps the text draft and dialog',await p.locator('#text-edit').textContent()==='Набросок');
  await p.keyboard.press('Escape');
  ok('Escape prompts before closing the editor with changes',await p.locator('#draft-discard').isVisible());
  await p.locator('#draft-discard').click();
@@ -40,16 +40,17 @@ const note=(id,x)=>({id,type:'note',title:'Тестовое примечание
  await p.locator('#text-edit').fill('Обработать заявку');
  await p.locator('#text-edit').selectText();
  await p.getByRole('button',{name:'Кавычки-ёлочки',exact:true}).click();
- ok('Quotation button wraps the selection',await p.locator('#text-edit').inputValue()==='«Обработать заявку»');
+ ok('Quotation button wraps the selection',await p.locator('#text-edit').textContent()==='«Обработать заявку»');
  await p.locator('#text-edit').fill('');
  await p.getByRole('button',{name:'Кавычки-ёлочки',exact:true}).click();
  await p.keyboard.type('Заявка');
- ok('Quotation button puts the caret inside an empty pair',await p.locator('#text-edit').inputValue()==='«Заявка»');
+ ok('Quotation button puts the caret inside an empty pair',await p.locator('#text-edit').textContent()==='«Заявка»');
  await p.locator('#text-edit').fill('Обработать заявку');
+ await p.locator('#text-edit').selectText();
  await p.getByRole('button',{name:'Полужирный',exact:true}).click();
  await p.getByRole('button',{name:'Подчёркнутый',exact:true}).click();
- await p.locator('#block-text-align').selectOption('left');
- await p.locator('#block-text-vertical').selectOption('bottom');
+ await p.locator('[data-align-value=left]').click();
+ await p.locator('[data-align-value=bottom]').click();
  await p.locator('#block-text-size').fill('23');
  await p.locator('#text-save').click();
  const formatting=await p.evaluate(()=>{

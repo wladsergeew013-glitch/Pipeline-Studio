@@ -196,12 +196,41 @@ class ReviewServerTests(unittest.TestCase):
                 self.assertEqual(self.editor.call('/api/project','PUT',p)[0],400,(where,value))
 
     def test_13a_imported_coordinates_must_be_finite_numbers(self):
-        for owner,key,value in [('node','offsetX','east'),('node','anchorY',True),('edge','labelOffsetY',{}),('edge','manualRoute',[{'dx':0,'dy':'north'}]),('bus','axis','west'),('bus','axis',10**400)]:
+        for owner,key,value in [('node','textField',{'x':.1,'y':0,'w':.8,'h':.5,'px':{'x':5,'y':0,'w':80,'h':50,'anchor':'west'}}),
+                                ('node','labelAutoSize','false'),('node','offsetX','east'),('node','anchorY',True),('edge','labelOffsetY',{}),('edge','manualRoute',[{'dx':0,'dy':'north'}]),('bus','axis','west'),('bus','axis',10**400)]:
             p=self.project();pg=p['pages'][0];node=pg['nodes'][0]
             edge={'id':'e','source':node['id'],'target':node['id']};pg['edges']=[edge]
             bus={'id':'b'};pg['buses']=[bus]
             {'node':node,'edge':edge,'bus':bus}[owner][key]=value
             self.assertEqual(self.editor.call('/api/project','PUT',p)[0],400,(owner,key))
+
+    def test_13b_block_summary_and_origin_roundtrip(self):
+        project=self.project()
+        sheet=project['pages'][0]
+        source=sheet['nodes'][0]
+        source['fieldOrigin']='sw'
+        ref=dict(id='row',kind='block',nodeId=source['id'],pageId=sheet['id'],rowId='@block')
+        layout=dict(mode='grid',columns=2,cards=[],links=True,properties=['title','sheet'],
+                    filter=dict(source='',column=0,op='contains',value=''))
+        sheet['nodes'].append(dict(id='summary',type='summaryTable',summaryRows=[ref],x=0,y=0,w=300,h=100,
+                                   table=dict(cells=[[dict(text='А'),dict(text='Б')]],summaryLayout=layout)))
+        self.assertEqual(self.editor.call('/api/project','PUT',project)[0],200)
+        saved=self.project()['pages'][0]['nodes'][-1]
+        self.assertEqual(saved['table']['summaryLayout'],layout)
+        self.assertEqual(saved['summaryRows'],[ref])
+        legend=self.project()
+        table=legend['pages'][0]['nodes'][-1]['table']
+        table['summaryLayout']['properties']=['swatch','title','sameFill']
+        table['cells']=[[dict(text='#fff'),dict(text='Завершено'),dict(text='2')]]
+        self.assertEqual(self.editor.call('/api/project','PUT',legend)[0],200)
+        self.assertEqual(self.project()['pages'][0]['nodes'][-1]['table'],table)
+        for key,val in [('properties',['title','title']),('properties',['unsupported']),('properties',[]),('links','false')]:
+            invalid=self.project()
+            invalid['pages'][0]['nodes'][-1]['table']['summaryLayout'][key]=val
+            self.assertEqual(self.editor.call('/api/project','PUT',invalid)[0],400)
+        invalid=self.project()
+        invalid['pages'][0]['nodes'][0]['fieldOrigin']='west'
+        self.assertEqual(self.editor.call('/api/project','PUT',invalid)[0],400)
 
     def test_14_publication_includes_node_html_and_recursive_preview_dependencies(self):
         a=self.upload(b'A');b=self.upload(b'B');c=self.upload(b'C');extra=self.upload(b'Extra');secret=self.upload(b'SECRET')
@@ -272,6 +301,16 @@ class ReviewServerTests(unittest.TestCase):
         malformed=import_drawio(('<mxGraphModel><root>'+cells.replace('style="swimlane"','style="shape=table"')+'</root></mxGraphModel>').encode())
         self.assertEqual({n['id'] for n in malformed['pages'][0]['nodes']},{'lane','a','b'})
         self.assertTrue(malformed['importReport'][0]['simplifications'])
+
+    def test_aligned_swimlane_is_a_table(self):
+        cells='<mxCell id="lane" value="Lane" style="swimlane" vertex="1"><mxGeometry width="300" height="100"/></mxCell>'
+        for i in range(4):
+            cells+=f'<mxCell id="r{i}" value="{i}" style="text" vertex="1" parent="lane"><mxGeometry x="{150*(i%2)}" y="{20+40*(i//2)}" width="150" height="40"/></mxCell>'
+        cells+='<mxCell id="b" value="next" vertex="1"><mxGeometry x="400"/></mxCell><mxCell id="e" edge="1" source="r3" target="b"/>'
+        page=import_drawio(('<mxGraphModel><root>'+cells+'</root></mxGraphModel>').encode())['pages'][0]
+        self.assertEqual([n['id'] for n in page['nodes']],['lane','b'])
+        self.assertEqual(page['nodes'][0]['table']['cells'][1][1]['text'],'3')
+        self.assertEqual(page['edges'][0]['source'],'lane')
 
     def test_21_active_material_policy_does_not_depend_on_filename(self):
         uploaded=self.upload(b'<html><script>window.materialRan=true</script></html>')

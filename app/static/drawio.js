@@ -139,10 +139,28 @@ function port(node,r,style,prefix,other){
  if(!node.ports.some(p=>p.id===id))node.ports.push({id,side,x:px,y:py});return id;
 }
 function tableRows(r){
- if(r.shape!=='table'&&r.style.childLayout!=='tableLayout')return null;
- const rows=r.children.filter(row=>row.vertex).sort((a,b)=>a.position.y-b.position.y);
- if(!rows.length||rows.some(row=>!row.children.some(c=>c.vertex)))return null;
- return rows.map(row=>({row,cells:row.children.filter(c=>c.vertex).sort((a,b)=>a.position.x-b.position.x)}));
+ const native=r.shape==='table'||r.style.childLayout==='tableLayout';
+ if(!native&&!['swimlane','group'].includes(r.shape))return null;
+ const rows=r.children.filter(row=>row.vertex).sort((a,b)=>a.position.y-b.position.y||a.position.x-b.position.x);
+ if(!rows.length)return null;
+ if(rows.every(row=>row.children.some(c=>c.vertex))){
+  if(!native&&!rows.every(row=>row.shape==='tableRow'))return null;
+  return rows.map(row=>({row,cells:row.children.filter(c=>c.vertex).sort((a,b)=>a.position.x-b.position.x)}));
+ }
+ // Swimlane lists and flat grids. Reject decorations and sparse/incomplete rows.
+ if(rows.some(row=>row.children.some(c=>c.vertex)||!native&&!['text','rectangle','tableRow'].includes(row.shape)))return null;
+ const grid=[];
+ for(const cell of rows){
+  if(!grid.length||Math.abs(grid.at(-1).row.position.y-cell.position.y)>1)grid.push({row:cell,cells:[]});
+  grid.at(-1).cells.push(cell);
+ }
+ const near=(a,b)=>Math.abs(a-b)<=1;
+ if(grid.some(({row,cells},i)=>cells.length!==grid[0].cells.length||
+   !near(cells[0].position.x,r.position.x)||!near(cells.at(-1).position.x+cells.at(-1).position.w,r.position.x+r.position.w)||
+   i&&!near(grid[i-1].row.position.y+grid[i-1].row.position.h,row.position.y)||
+   cells.some((c,j)=>!near(c.position.x,grid[0].cells[j].position.x)||j&&!near(c.position.x,cells[j-1].position.x+cells[j-1].position.w))))return null;
+ if(!native&&(!near(grid.at(-1).row.position.y+grid.at(-1).row.position.h,r.position.y+r.position.h)||r.shape==='group'&&grid.length<2))return null;
+ return grid;
 }
 function asJunction(n,x,y){
  const {w,h}=C.junctionNode(x,y,n.id);
@@ -191,7 +209,7 @@ C.restoreDrawioJunctions=function(page){
 async function readPage(model,page,project,pageIds,budget,stencils){
  const cells=cellsOf(model),owners=new Map(),tableParts=new Set(),tables=new Map();
  const report={page:page.title,source_cells:cells.size,simplifications:[],unresolved_edges:[]};
- const materials=new Map();
+ const materials=new Map(),rowOwners=new Map();
  function material(r){
   if(!r.link)return;
   if(materials.has(r.link))return materials.get(r.link);
@@ -220,7 +238,7 @@ async function readPage(model,page,project,pageIds,budget,stencils){
    ports:[],materials:[],icons:[],relativeLock:false,original:{x,y,w,h}};
   const bitmap=s.image?.match(/^data:image\/(png|jpeg|gif|webp),([a-z0-9+/=\s]+)$/i);
   if(r.shape==='waypoint')asJunction(n,x+w/2,y+h/2);
-  else if(group)Object.assign(n,{labelMode:r.shape==='swimlane'||r.title?'frame':'hidden',labelMembers:[]});
+  else if(group&&!rows)Object.assign(n,{labelMode:r.shape==='swimlane'||r.title?'frame':'hidden',labelMembers:[]});
   else if(bitmap){
    n.fill='transparent';n.borderStyle='none';
    n.icons.push({id:C.uid('icon'),src:'data:image/'+bitmap[1]+';base64,'+bitmap[2].replace(/\s/g,''),x:0,y:0,w:n.w,h:n.h});
@@ -229,14 +247,21 @@ async function readPage(model,page,project,pageIds,budget,stencils){
    const cols=Math.max(...rows.map(row=>row.cells.length));
    if(rows.length*cols>100000)throw Error('Слишком большая таблица в draw.io');
    n.table={autoSize:false,widths:Array.from({length:cols},(_,i)=>Math.max(32,rows.find(row=>row.cells[i]).cells[i].position.w||100)),heights:rows.map(({row})=>row.position.h||32),
-    cells:rows.map(({row,cells})=>{
+    cells:rows.map(({row,cells},iRow)=>{
+     for(const part of [row,...cells])rowOwners.set(part,iRow);
      owners.set(row,n);
      return Array.from({length:cols},(_,i)=>{
       const c=cells[i],out={text:c?.title||'',rowspan:1,colspan:1};
-      if(c){owners.set(c,n);out.fill=color(c.style.fillColor,'transparent');const mid=material(c);if(mid)out.materials=[mid];}
+      if(c){owners.set(c,n);out.fill=color(c.style.fillColor,'#ffffff');
+       out.color=color(c.style.fontColor,n.color);out.bold=!!(Number(c.style.fontStyle)&1);out.italic=!!(Number(c.style.fontStyle)&2);
+       out.align=['center','right'].includes(c.style.align)?c.style.align:'left';
+       out.fontSize=Math.max(8,Math.min(96,Number(c.style.fontSize)||n.fontSize));const mid=material(c);if(mid)out.materials=[mid];}
       return out;
      });
     })};
+   if(r.shape==='swimlane'&&s.collapsible!=='0'){n.table.foldBody=true;n.table.titleAlign=n.align;}
+   n.table.wordWrap='hyphenate';n.portConfig={body:['left','right','top','bottom'],rows:['left','right']};
+   C.initTable(n);n.h=C.tableMetrics(n).total;
   }else if(!text&&type!=='comment'){
    n.shape=r.shape==='rectangle'&&s.rounded==='1'?'rounded':shapes.get(r.shape)||'rectangle';
    if(r.shape==='triangle'&&s.direction!=='north'){
@@ -287,7 +312,11 @@ async function readPage(model,page,project,pageIds,budget,stencils){
   const title=[r.title,...r.children.filter(c=>c.vertex).map(c=>c.title)].filter(Boolean).join(' / ');
   if(a&&b){
    const pseudo=position=>({position:{...position,w:0,h:0},style:{}});
-   const sourcePort=port(a,src||pseudo(sourcePoint),s,'exit',b),targetPort=port(b,dst||pseudo(targetPoint),s,'entry',a),start=C.endpoint(a,sourcePort,'right');
+   const terminalPort=(node,cell,key,other)=>{
+    const id=port(node,cell,s,key,other),side=C.port(node,id).side;
+    return rowOwners.has(cell)&&['left','right'].includes(side)?'row:'+node.table.rowIds[rowOwners.get(cell)]+':'+side:id;
+   };
+   const sourcePort=terminalPort(a,src||pseudo(sourcePoint),'exit',b),targetPort=terminalPort(b,dst||pseudo(targetPoint),'entry',a),start=C.endpoint(a,sourcePort,'right');
    const e={id:C.uid('edge'),sourceId:r.id,source:a.id,target:b.id,sourcePort,targetPort,label:title,arrow,arrowStart,stroke,width,dashed:s.dashed==='1',
     style:(!s.edgeStyle||s.edgeStyle==='none')&&!bends.length?'straight':s.rounded==='1'?'wire':'orthogonal'};
    if(bends.length){e.manualRoute=bends.map(p=>({dx:p.x-start.x,dy:p.y-start.y}));e.manualRouteMode='imported';}

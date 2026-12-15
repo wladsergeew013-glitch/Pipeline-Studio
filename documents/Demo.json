@@ -105,7 +105,9 @@
           },
           "portConfig": {
             "body": [
-              "left"
+              "left",
+              "top",
+              "bottom"
             ],
             "rows": [
               "right"

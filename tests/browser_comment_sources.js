@@ -37,7 +37,7 @@ const {playwright, launchOptions} = require('./browser_runtime');
     assert.match(await curtain.innerHTML(), /M3 4h18/);
     await block('teaser').locator('.node-body').click();
     await p.locator('#node-type').click();
-    await p.locator('#block-function').selectOption('text');
+    await p.locator('[data-block-kind=text]').click();
     await p.locator('#block-type-apply').click();
     assert.equal(await block('teaser').locator('.node-label').textContent(), 'Про регламент');
     assert.deepEqual(await block('teaser').evaluate(el => {
@@ -50,7 +50,7 @@ const {playwright, launchOptions} = require('./browser_runtime');
 
     const bind = async () => {
       await block('comment').locator('.node-body').click({button: 'right'});
-      await p.locator('[data-context=bind-comment]').click();
+      await p.locator('#canvas-context [data-category=binding]').click();await p.locator('[data-context=bind-comment]').click();
       assert.equal(await p.locator('#comment-host').inputValue(), 'step');
       await p.locator('#comment-hide').check();
       await p.locator('#comment-bind').click();

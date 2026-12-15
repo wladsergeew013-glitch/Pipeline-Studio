@@ -35,9 +35,13 @@ const { playwright, launchOptions } = require('./browser_runtime');
     await p.locator('#nodes [data-node=request] .node-label').click();
     await p.locator('#nodes [data-node=review] .node-label').click({ modifiers: ['Shift'] });
     await p.keyboard.press('Control+c');
-    assert.match(await p.locator('#toast').textContent(), /Скопировано элементов: 2/);
+    assert.match(await p.locator('#paste-command').textContent(), /Скопировано · 2/);
     await p.locator('[data-footer-page="1"]').click();
     await p.keyboard.press('Control+v');
+    await p.locator('#paste-preview').waitFor();
+    assert.equal(await p.locator('#paste-preview .paste-shape').count(),2);
+    assert.equal(await p.evaluate(()=>Studio.state.project.pages[1].nodes.length),1);
+    await p.keyboard.press('Enter');
 
     const snapshot = () => p.evaluate(() => ({
       source: Studio.state.project.pages[0],
@@ -81,6 +85,9 @@ const { playwright, launchOptions } = require('./browser_runtime');
     await p.locator('[data-footer-page="1"]').click();
     await p.locator('#stage').click({ button: 'right', position: { x: 240, y: 570 } });
     await p.locator('[data-context=paste-selection]').click();
+    await p.locator('#paste-preview').waitFor();
+    assert.equal((await snapshot()).target.nodes.length,3);
+    await p.keyboard.press('Enter');
     const afterMenu = await snapshot();
     assert.equal(afterMenu.target.nodes.length, 4);
     assert.equal(afterMenu.target.edges.length, 1);
@@ -119,6 +126,117 @@ const { playwright, launchOptions } = require('./browser_runtime');
     assert.equal(await p.locator('#nodes [data-block-number]').count(), 0);
     await visibility.check();
     assert.equal(await p.locator('#nodes [data-block-number]').count(), 4);
+    await p.keyboard.press('Escape');
+    const strip = p.locator('.canvas-pages');
+    const tab = index => p.locator('[data-footer-page="' + index + '"]');
+    const current = () => p.locator('[data-footer-page][aria-current=page]').innerText();
+    const actions = () => p.locator('#dock button[data-action]').evaluateAll(items => items.map(b => b.dataset.action));
+    const allActions = await actions();
+    const more = p.locator('#view-more');
+    for (const [width, scale] of [[1900, 100], [1440, 120], [900, 100], [780, 130], [520, 130]]) {
+      await p.setViewportSize({ width, height: 900 });
+      await p.evaluate(scale => {
+        const root = document.documentElement;
+        root.style.setProperty('--ui-scale', scale / 100);
+        root.toggleAttribute('data-scaled-ui', scale !== 100);
+      }, scale);
+      for (let i = 0; i < 2; i++) {
+        await p.locator('#inspector-toggle').click();
+        // Allow the footer ResizeObserver to repack commands before checking the bar.
+        await p.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+        await p.waitForFunction(() => {
+          const box = s => document.querySelector(s).getBoundingClientRect();
+          const canvas = box('#stage'), sheets = box('.canvas-pages'), view = box('.canvas-view-controls');
+          const inspector = box('#right-panel');
+          const buttons = [...document.querySelectorAll('.canvas-view-controls button:not([hidden])')];
+          const aligned = buttons.every(el => {
+            const b = el.getBoundingClientRect();
+            return Math.abs(b.top + b.height / 2 - (view.top + view.height / 2)) < 1 &&
+              b.left >= view.left && b.right <= view.right;
+          });
+          return Math.abs(sheets.left + sheets.width / 2 - (canvas.left + canvas.width / 2)) < 1 &&
+            Math.abs(sheets.bottom - view.bottom) < 1 && canvas.bottom - view.bottom < 10 &&
+            canvas.right - view.right > 0 && canvas.right - view.right < 10 &&
+            (!inspector.width || view.right <= inspector.left || view.top >= inspector.bottom) &&
+            view.left > sheets.right && aligned;
+        });
+        const shown = await p.locator('#dock button[data-action]:visible').evaluateAll(items => items.map(b => b.dataset.action));
+        assert.deepEqual(await actions(), allActions);
+        assert.equal(await more.isVisible(), shown.length < allActions.length);
+        if (width === 1900) assert.deepEqual(shown, allActions);
+        if (width === 900 && i === 1) assert(await more.isVisible());
+        if (await more.isVisible()) {
+          await more.click();
+          const menu = p.locator('#view-overflow-menu');
+          const hidden = await menu.locator('[data-view-action]').evaluateAll(items => items.map(b => b.dataset.viewAction));
+          assert.deepEqual(hidden, allActions.filter(name => !shown.includes(name)));
+          assert((await menu.boundingBox()).y < (await more.boundingBox()).y);
+          if (hidden.includes('visibility-menu')) {
+            await menu.locator('[data-view-action="visibility-menu"]').click();
+            assert(await p.locator('#visibility-status').isVisible());
+            await p.keyboard.press('Escape');
+          } else {
+            await p.keyboard.press('Escape');
+          }
+          assert(await menu.isHidden());
+        }
+        await p.locator('#view-toggle').click();
+        assert(await p.locator('#dock').isHidden());
+        await p.locator('#view-toggle').click();
+        assert(await p.locator('#dock').isVisible());
+      }
+    }
+    console.log('PASS The entire sheets panel stays centred on the canvas, and one row plus More exposes every view command');
+    await p.setViewportSize({ width: 1400, height: 900 });
+    await p.evaluate(() => {
+      document.documentElement.style.setProperty('--ui-scale', 1);
+      document.documentElement.removeAttribute('data-scaled-ui');
+    });
+    await tab(0).click({ button: 'right' });
+    await p.locator('[data-delete-footer]').click();
+    assert.match(await p.locator('.modal-content').textContent(), /Исходный лист/);
+    await p.keyboard.press('Escape');
+    assert.equal(await current(), 'Другой лист');
+    assert.equal(await strip.locator('[data-footer-page]').count(), 2);
+
+    await strip.locator('[data-action=pages]').click();
+    await p.locator('[data-delete-sheet]').first().click();
+    await p.locator('#delete-sheet-confirm').click();
+    assert.equal(await current(), 'Другой лист');
+    assert.equal(await tab(1).count(), 0);
+    const remaining = await p.evaluate(() => Studio.state.project);
+    assert.equal(remaining.pages[0].id, pasted.target.id);
+    assert.equal(remaining.materials.some(m => m.id === 'original'), false);
+    assert.equal(remaining.pages[0].nodes[0].html, 'reference');
+    await strip.locator('[data-action=pages]').click();
+    assert(await p.locator('[data-delete-sheet]').isDisabled());
+    await p.keyboard.press('Escape');
+    await p.keyboard.press('Control+z');
+    assert.equal(await current(), 'Другой лист');
+    assert.equal((await snapshot()).source.nodes.length, 3);
+    assert.match((await snapshot()).target.nodes[0].html, /data-open-material="original"/);
+    await p.keyboard.press('Control+Shift+z');
+    assert.equal(await tab(1).count(), 0);
+    await p.keyboard.press('Control+z');
+
+    await tab(1).click({ button: 'right' });
+    await p.locator('[data-delete-footer]').click();
+    await p.locator('#delete-sheet-confirm').click();
+    assert.equal(await current(), 'Исходный лист');
+    assert.equal((await snapshot()).source.nodes[0].processPage, undefined);
+    await p.keyboard.press('Control+z');
+    assert.equal(await current(), 'Другой лист');
+    assert.equal((await snapshot()).source.nodes[0].processPage, pasted.target.id);
+    await p.keyboard.press('Control+Shift+z');
+    await p.evaluate(async () => {
+      const html = await Studio.buildDocumentHTML(await Studio.portableProject());
+      await Studio.activateDocument(Studio.parseDocumentText(html), { readOnly: true });
+    });
+    assert.equal(await current(), 'Исходный лист');
+    assert.equal(await tab(1).count(), 0);
+    await strip.locator('[data-action=pages]').click();
+    assert.equal(await p.locator('[data-delete-sheet]').count(), 0);
+    console.log('PASS Delete current and background sheets, undo and redo with links, guard the last sheet, reopen read-only');
     assert.deepEqual(errors, []);
     console.log('PASS Cross-sheet copies, distinct IDs and block numbers, original link target, undo, HTML reopen and number visibility');
   } finally { await browser.close(); }

@@ -78,6 +78,12 @@ def check_presentation(obj):
         if not isinstance(rect,dict) or not bounds.keys()<=rect.keys():raise ValueError('Некорректное положение поля блока')
         for key,minimum in bounds.items():number(rect,key,minimum,1)
         if rect['x']+rect['w']>1.00001 or rect['y']+rect['h']>1.00001:raise ValueError('Поле выходит за границы блока')
+        if 'px' in rect:
+            px=rect['px']
+            if not isinstance(px,dict) or not bounds.keys()<=px.keys():raise ValueError('Некорректная геометрия поля в пикселях')
+            for key in bounds:number(px,key,0 if key in ('x','y') else 1,1e7)
+            if 'anchor' in px and px['anchor'] not in ('nw','n','ne','w','center','e','sw','s','se'):raise ValueError('Некорректная привязка поля')
+            if 'autoSize' in px and not isinstance(px['autoSize'],bool):raise ValueError('Некорректный авторазмер поля')
     def control_geometry(control):
         bounds={'x':(-10000,10000),'y':(-10000,10000),'scale':(50,250)}
         if not isinstance(control,dict) or not bounds.keys()<=control.keys():raise ValueError('Некорректный вид значка')
@@ -87,6 +93,10 @@ def check_presentation(obj):
             for key in ('offsetX','offsetY','anchorX','anchorY'):
                 number(n,key,-1e7,1e7)
             number(n,'fontSize',1,1000,True)
+            if 'fieldOrigin' in n and n['fieldOrigin'] not in ('nw','n','ne','w','center','e','sw','s','se'):raise ValueError('Некорректное начало координат')
+            if 'labelAutoSize' in n and not isinstance(n['labelAutoSize'],bool):raise ValueError('Некорректный авторазмер кулисы')
+            for icon in n.get('icons',[]):
+                if 'fieldAnchor' in icon and icon['fieldAnchor'] not in ('nw','n','ne','w','center','e','sw','s','se'):raise ValueError('Некорректная привязка изображения')
             if 'textField' in n:field_rect(n['textField'])
             fields=n.get('textFields',[])
             if not isinstance(fields,list) or len(fields)>40:raise ValueError('Некорректные поля блока')
@@ -103,6 +113,41 @@ def check_presentation(obj):
                 for control in controls.values():control_geometry(control)
             if n.get('table'):
                 t=n['table']
+                captions=t.get('captionFields',[])
+                if not isinstance(captions,list) or len(captions)>40:raise ValueError('Некорректные поля таблицы')
+                caption_ids={'title','ports','summary','grid','layout'}
+                def layout_boxes(items,limit):
+                    if not isinstance(items,list) or len(items)>limit:raise ValueError('Некорректная компоновка таблицы')
+                    ids=set()
+                    for box in items:
+                        if not isinstance(box,dict) or not isinstance(box.get('id'),str) or not box['id'] or box['id'] in ids:raise ValueError('Некорректное поле компоновки')
+                        ids.add(box['id'])
+                        for k in ('x','y','w','h','gap'):number(box,k,1 if k in ('w','h') else 0,1e7)
+                        if 'anchor' in box and box['anchor'] not in ('nw','n','ne','w','center','e','sw','s','se'):raise ValueError('Некорректная привязка поля таблицы')
+                if 'fieldLayout' in t:layout_boxes(t['fieldLayout'],42)
+                if 'summaryRows' in n:
+                    refs=n['summaryRows']
+                    if not isinstance(refs,list) or len(refs)>100000 or any(not isinstance(ref,dict) or ref.get('kind','block')!='block' or not all(isinstance(ref.get(key),str) for key in ('pageId','nodeId','id','rowId')) for ref in refs):
+                        raise ValueError('Некорректные источники сводной таблицы')
+                if 'summaryLayout' in t:
+                    cfg=t['summaryLayout']
+                    if not isinstance(cfg,dict) or cfg.get('mode') not in ('stack','grid','free') or type(cfg.get('columns')) is not int or not 1<=cfg['columns']<=6:
+                        raise ValueError('Некорректная компоновка сводной таблицы')
+                    layout_boxes(cfg.get('cards'),100000)
+                    if 'properties' in cfg:
+                        allowed={'number','title','type','sheet','shape','extra','conditions','incoming','outgoing','materials','width','height','x','y','fontSize','fill','swatch','sameFill','id'}
+                        props=cfg['properties']
+                        if not isinstance(props,list) or not props or any(not isinstance(k,str) or k not in allowed for k in props) or len(set(props))!=len(props):
+                            raise ValueError('Некорректные свойства сводной таблицы')
+                    if 'links' in cfg and not isinstance(cfg['links'],bool):
+                        raise ValueError('Некорректный переход к источнику')
+                    rule=cfg.get('filter')
+                    if not isinstance(rule,dict) or type(rule.get('column')) is not int or rule['column']< -1 or rule.get('op') not in ('contains','exclude','equals','empty','filled') or not all(isinstance(rule.get(k),str) for k in ('source','value')):
+                        raise ValueError('Некорректный фильтр сводной таблицы')
+                for caption in captions:
+                    if not isinstance(caption,dict) or not all(isinstance(caption.get(k),str) for k in ('id','title','name')) or not caption['id'] or caption['id'] in caption_ids or not isinstance(caption.get('html',''),str):
+                        raise ValueError('Некорректное поле таблицы')
+                    caption_ids.add(caption['id'])
                 if 'wordWrap' in t and t['wordWrap'] not in ('words','hyphenate'):raise ValueError('Некорректный перенос слов')
                 if isinstance(t.get('rowBehavior'),dict):
                     for behavior in t['rowBehavior'].values():
@@ -111,7 +156,7 @@ def check_presentation(obj):
                     for cell in row:
                         if cell:number(cell,'fontSize',1,1000)
         for edge in pg.get('edges',[]):
-            for key in ('labelOffsetX','labelOffsetY'):
+            for key in ('labelOffsetX','labelOffsetY','sourcePortOffset','targetPortOffset'):
                 number(edge,key,-1e7,1e7)
             if 'manualRoute' in edge:
                 route=edge['manualRoute']
@@ -119,6 +164,7 @@ def check_presentation(obj):
                 for point in route:
                     if not isinstance(point,dict) or not {'dx','dy'}<=point.keys():raise ValueError('Некорректная точка ручного маршрута')
                     for key in ('dx','dy'):number(point,key,-2e7,2e7)
+            if 'labelAlign' in edge and edge['labelAlign'] not in ('left','center','right'):raise ValueError('Некорректное выравнивание подписи связи')
             if 'labelDisplay' in edge and edge['labelDisplay'] not in ('text','check','cross'):raise ValueError('Некорректный вид подписи связи')
             if 'decisionResult' in edge and edge['decisionResult'] not in ('yes','no','custom'):raise ValueError('Некорректный результат условия')
         for item in pg.get('edges',[])+pg.get('buses',[])+pg.get('drawings',[]):
@@ -205,7 +251,7 @@ def used_materials(project):
     for p in project['pages']:
         for n in p['nodes']:
             out.update(n.get('materials',[]))
-            for field in [n,*n.get('textFields',[])]:
+            for field in [n,*n.get('textFields',[]),*(n.get('table') or {}).get('captionFields',[])]:
                 links=MaterialLinks();links.feed(field.get('html') or '');out.update(links.ids)
             if n.get('imageMaterial'):out.add(n['imageMaterial'])
             for ic in n.get('icons',[]):

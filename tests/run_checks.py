@@ -5,7 +5,7 @@ B=Path(__file__).resolve().parents[1]
 test_env={**os.environ,'STUDIO_PYTHON':sys.executable}
 (B/'qa').mkdir(exist_ok=True)
 subprocess.run([sys.executable,'build_portable.py'],cwd=B,check=True)
-for name in ('test_v02.js','test_v05.js','test_v07.js','test_v072.js','test_v073.js','test_v074.js','test_v075.js','test_v076.js','test_workflows.js','test_adaptive_views.js','test_scoped_symmetry.js','test_symmetry_obstacles.js','test_interaction_safety.js','test_pipeline_spacing.js','test_shared_symmetry.js','test_paired_routes.js','test_review_regressions.js','test_reliability_app.js','test_reliability_core.js','test_review_0721.js','test_native_open_order.js'):
+for name in ('test_studio_editing.js','test_v02.js','test_v05.js','test_v07.js','test_v072.js','test_v073.js','test_v074.js','test_v075.js','test_v076.js','test_workflows.js','test_adaptive_views.js','test_scoped_symmetry.js','test_symmetry_obstacles.js','test_interaction_safety.js','test_pipeline_spacing.js','test_shared_symmetry.js','test_paired_routes.js','test_review_regressions.js','test_reliability_app.js','test_reliability_core.js','test_review_0721.js','test_native_open_order.js'):
     subprocess.run(['node',str(B/'tests'/name)],cwd=B,check=True)
 subprocess.run(['node',str(B/'tests/test_working_document.js')],cwd=B,check=True)
 subprocess.run(['node',str(B/'tests/test_block_sdk.js')],cwd=B,check=True)
@@ -17,6 +17,14 @@ subprocess.run(['node',str(B/'tests/test_desktop_files.js')],cwd=B,check=True)
 subprocess.run(['node',str(B/'tests/test_editor_origin.js')],cwd=B,check=True)
 subprocess.run(['node',str(B/'tests/test_office_viewer.js')],cwd=B,check=True)
 if '--browser' in sys.argv:
+    subprocess.run(['node',str(B/'tests/browser_branches.js')],cwd=B,check=True)
+    subprocess.run(['node',str(B/'tests/browser_placement_text.js')],cwd=B,check=True)
+    subprocess.run(['node',str(B/'tests/browser_revisions.js')],cwd=B,check=True)
+    subprocess.run(['node',str(B/'tests/browser_summary_objects.js')],cwd=B,check=True)
+    subprocess.run(['node',str(B/'tests/browser_table_layout.js')],cwd=B,check=True)
+    subprocess.run(['node',str(B/'tests/browser_command_fields.js')],cwd=B,check=True)
+    subprocess.run(['node',str(B/'tests/browser_figure_fit.js')],cwd=B,check=True)
+    subprocess.run(['node',str(B/'tests/browser_studio_editing.js')],cwd=B,check=True)
     subprocess.run(['node',str(B/'tests/browser_drawio.js')],cwd=B,check=True)
     subprocess.run(['node',str(B/'tests/browser_review_0721.js')],cwd=B,check=True,env=test_env)
     subprocess.run(['node',str(B/'tests/browser_reliability_server.js')],cwd=B,check=True,env=test_env)
@@ -49,6 +57,8 @@ if '--materials' in sys.argv:
     subprocess.run(['node',str(B/'tests/browser_source_editor.js')],cwd=B,check=True)
     subprocess.run(['node',str(B/'tests/browser_local_materials.js')],cwd=B,check=True,env=test_env)
 if '--desktop' in sys.argv:
+    subprocess.run(['node',str(B/'tests/browser_desktop_exit.js')],cwd=B,check=True)
+    subprocess.run(['node',str(B/'tests/browser_branches.js'),'--desktop'],cwd=B,check=True)
     subprocess.run(['node',str(B/'tests/browser_drawio.js'),'--desktop'],cwd=B,check=True)
     subprocess.run(['node',str(B/'tests/browser_review_desktop.js')],cwd=B,check=True)
     subprocess.run(['node',str(B/'tests/browser_desktop.js')],cwd=B,check=True)

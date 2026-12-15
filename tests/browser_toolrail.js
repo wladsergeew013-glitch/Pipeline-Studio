@@ -26,7 +26,7 @@ const {playwright, launchOptions} = require('./browser_runtime');
     const dock = () => panel.getAttribute('data-dock');
     const canvas = () => page.locator('#toolrail-area').boundingBox();
     assert.equal(await dock(), 'left');
-    assert.deepEqual(await tools.locator('.toolrail-label').allTextContents(), ['Режимы', 'Создание', 'История']);
+    assert.deepEqual(await tools.locator('.toolrail-label').allTextContents(), ['Режимы', 'Редактирование', 'Создание', 'История']);
     assert.ok(await tools.locator('.toolrail-label').evaluateAll(labels => labels.every(el => parseFloat(getComputedStyle(el).fontSize) >= 12)));
 
     const drag = async (x, y) => {
@@ -132,8 +132,9 @@ const {playwright, launchOptions} = require('./browser_runtime');
       const tools = document.querySelector('#tools');
       return rail.width > 0 && rail.right <= stage.right && rail.bottom <= footer.top && tools.scrollWidth > tools.clientWidth;
     });
-    await tools.locator('[data-tool=ellipse]').click();
-    assert.equal(await page.evaluate(() => Studio.state.tool), 'ellipse');
+    await tools.locator('[data-tool=figure]').click();
+    await page.locator('[data-form-tool=ellipse]').click();
+    assert.deepEqual(await page.evaluate(() => [Studio.state.tool,Studio.state.drawingForm]), ['figure','ellipse']);
     assert.deepEqual(errors, []);
     console.log('PASS Toolrail labels, live horizontal docking and movement, cancel, lock, hide, restore and narrow UI scale');
   } finally { await browser.close(); }

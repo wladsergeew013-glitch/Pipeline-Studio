@@ -1,5 +1,5 @@
 'use strict';
-const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict'),{pathToFileURL}=require('node:url'),{playwright:pw,desktopExecutable:exe}=require('./browser_runtime');
+const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict'),{pathToFileURL}=require('node:url'),{launchTestDesktop}=require('./browser_runtime');
 const B=path.resolve(__dirname,'..'),version=fs.readFileSync(path.join(B,'VERSION'),'utf8').trim(),checks=[],errors=[],check=(name,value)=>{assert(value,name);checks.push(name);console.log('PASS',name)};
 const fixture=()=>({id:'native-review',format:'pipeline-studio',schemaVersion:6,title:'Native review',revision:0,materials:[],viewState:{compact:false},pages:[{id:'p',title:'Page',collapseMode:'nodes',nodes:['a','b','c'].map((id,i)=>({id,title:id,type:'block',x:i?400:100,y:i===2?300:100,w:120,h:60,relativeLock:true})),edges:[{id:'ab',source:'a',target:'b',sourcePort:'right',targetPort:'left',bus:'comb'},{id:'ac',source:'a',target:'c',sourcePort:'right',targetPort:'left',bus:'comb'}],buses:[{id:'comb',hub:'a',mode:'out',port:'right',symmetry:false}],groups:[],drawings:[],layoutOptions:{autoSpace:false,busSymmetry:false}}]});
 const read=file=>JSON.parse(fs.readFileSync(file,'utf8').match(/<script id="pipeline-document" type="application\/json">([\s\S]*?)<\/script>/)[1]);
@@ -14,9 +14,9 @@ function samplePDF(){
  const author=path.join(base,'author'),recipient=path.join(base,'recipient');fs.mkdirSync(path.join(author,'materials'),{recursive:true});fs.mkdirSync(path.join(author,'Reports'));fs.mkdirSync(path.join(recipient,'materials'),{recursive:true});
  const source=path.join(author,'materials/diagram.png'),target=path.join(author,'Process.html'),saveAs=path.join(author,'Reports/Process.html');fs.writeFileSync(source,Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aF1sAAAAASUVORK5CYII=','base64'));
  const startup=path.join(base,'Стартовый документ.json');fs.writeFileSync(startup,JSON.stringify({...fixture(),title:'STARTUP DOCUMENT'}));
- const env={...process.env};delete env.ELECTRON_RUN_AS_NODE;
- const app=await pw._electron.launch({executablePath:exe,args:['--studio-hidden','--studio-no-register','--studio-test-profile',path.join(base,'profile'),path.basename(startup)],cwd:base,env,timeout:60000}),p=await app.firstWindow();p.on('pageerror',e=>errors.push(e.message));p.setDefaultTimeout(15000);
+ const app=await launchTestDesktop(path.join(base,'profile'),{cwd:base,args:[path.basename(startup)]});
  try{
+  const p=await app.firstWindow();p.on('pageerror',e=>errors.push(e.message));p.setDefaultTimeout(15000);
   await p.waitForFunction(()=>Studio.state.project?.title==='STARTUP DOCUMENT'&&!Studio.state.home);check('N13 packaged fresh startup opens its command-line document after editor initialization',await p.evaluate(()=>Studio.state.project.title==='STARTUP DOCUMENT'));await p.evaluate(()=>Studio.closeProject());
   await p.waitForSelector('#home-new');check('Packaged application and editor both report '+version,(await app.evaluate(({app})=>app.getVersion()))===version&&(await p.locator('.version-tag').innerText())===version);
   const recentKey=await p.locator('[data-recent]').getAttribute('data-recent');
@@ -145,7 +145,7 @@ function samplePDF(){
   check('Packaged review scenarios produce no JavaScript errors',errors.length===0);
  }finally{
   await app.evaluate(()=>{if(global.reviewRelease)global.reviewRelease();if(global.reviewReleaseStat)global.reviewReleaseStat();if(global.reviewOriginalStat)process.getBuiltinModule('fs').promises.stat=global.reviewOriginalStat;if(global.reviewWriteFile)process.getBuiltinModule('fs').promises.writeFile=global.reviewWriteFile}).catch(()=>{});
-  if(!p.isClosed())await p.evaluate(()=>{Studio.state.dirty=false;Studio.state.fileDirty=false});await app.close();fs.writeFileSync(path.join(B,'qa/browser-review-desktop.json'),JSON.stringify({checks,errors},null,2));
+  await app.close();fs.writeFileSync(path.join(B,'qa/browser-review-desktop.json'),JSON.stringify({checks,errors},null,2));
   for(const [folder,prefix] of [[base,'review-desktop-'],[companion,'review-sibling-']]){
    assert(folder.startsWith(path.join(B,'qa')+path.sep+prefix));fs.rmSync(folder,{recursive:true,force:true});
   }

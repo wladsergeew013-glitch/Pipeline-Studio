@@ -187,7 +187,7 @@ async function checkDialogClose(){
  const close=p.locator('.modal [data-close]');
  await select('block');await p.locator('#node-type').click();
  check('The block type dialog has one close control',await cancel.count()===0&&await close.count()===1);
- await p.locator('#block-function').selectOption('decision');await close.click();
+ await p.locator('[data-block-kind=decision]').click();await close.click();
  check('Closing the type dialog leaves the unsubmitted selection unapplied',await p.evaluate(()=>Studio.state.project.pages[0].nodes.find(n=>n.id==='block').type)==='block');
  await p.evaluate(()=>Studio.registry());
  await p.locator('#material-new-link').click();

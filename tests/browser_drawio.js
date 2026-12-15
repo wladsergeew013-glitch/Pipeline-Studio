@@ -1,7 +1,7 @@
 'use strict';
 const assert=require('node:assert/strict'),fs=require('node:fs/promises'),os=require('node:os'),path=require('node:path');
 const {deflateRawSync}=require('node:zlib'),{pathToFileURL}=require('node:url');
-const {playwright,launchOptions,desktopExecutable}=require('./browser_runtime');
+const {playwright,launchOptions,launchTestDesktop}=require('./browser_runtime');
 const desktop=process.argv.includes('--desktop');
 const graph=cells=>'<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/>'+cells+'</root></mxGraphModel>';
 const vertex=(id,parent,style,value,x,y,w,h)=>`<mxCell id="${id}" parent="${parent}" vertex="1" style="${style}" value="${value}"><mxGeometry x="${x}" y="${y}" width="${w}" height="${h}" as="geometry"/></mxCell>`;
@@ -23,7 +23,7 @@ const diagram='<mxfile><diagram id="first" name="Основной">'+first+'</di
 (async()=>{
  const dir=await fs.mkdtemp(path.join(os.tmpdir(),'studio-drawio-')),source=path.join(dir,'Процесс.drawio'),target=path.join(dir,'Рабочая схема.html');
  await fs.writeFile(source,diagram);
- const app=desktop?await playwright._electron.launch({executablePath:desktopExecutable,args:['--studio-test-profile',path.join(dir,'profile'),'--studio-no-register','--studio-hidden']}):await playwright.chromium.launch(launchOptions);
+ const app=desktop?await launchTestDesktop(path.join(dir,'profile')):await playwright.chromium.launch(launchOptions);
  try{
   const p=desktop?await app.firstWindow():await app.newPage();
   const errors=[];p.on('pageerror',err=>errors.push(err.message));
@@ -148,7 +148,6 @@ const diagram='<mxfile><diagram id="first" name="Основной">'+first+'</di
 
   assert.deepEqual(errors,[]);
  }finally{
-  if(desktop)await app.evaluate(({app})=>app.exit(0));
   await app.close();await fs.rm(dir,{recursive:true,force:true});
  }
 })().catch(err=>{console.error(err);process.exitCode=1;});

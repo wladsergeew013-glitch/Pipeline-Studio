@@ -29,7 +29,11 @@ const fixture = {
   p.on('pageerror', e => errors.push(e.message));
   p.setDefaultTimeout(7500);
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-block-sdk-'));
-  const library = p.locator('#tools [data-action=block-library]');
+  const openLibrary=async()=>{
+    assert.equal(await p.locator('#tools [data-action=block-library]').count(),0);
+    await p.locator('#tools [data-tool=block]').click();await p.locator('#creation-type').click();
+    await p.locator('#creation-library').click();
+  };
   const card = id => p.locator(`[data-block-card="${id}"]`);
   const edit = id => card(id).locator('[data-block-command=edit]').click();
   const raw = p.locator('#block-def-json');
@@ -43,7 +47,7 @@ const fixture = {
       Studio.state.view = { x: 24, y: 24, z: 1 };
       Studio.render();
     }, fixture);
-    await library.click();
+    await openLibrary();
     check('The three prototypes appear in the custom block library', await p.locator('[data-block-card]').count() === 3);
     await edit('ai-request');
     await p.locator('#block-def-name').fill('Запрос с параметрами');
@@ -123,7 +127,12 @@ const fixture = {
     await sourcePort.click();
     check('The regular connection mode does not offer a block template', await picker.isHidden());
     await p.locator('[data-connection-mode=block]').click();
-    await picker.selectOption('saved:ai-request');
+    await picker.click();await p.locator('[data-source-options]').click();
+    await p.locator('[data-copy-part=size]').uncheck();
+    await p.locator('[data-template="source-style"]').click();
+    check('Source styling can be used without the original size', await p.evaluate(()=>Studio.state.sourceOptions.style&&!Studio.state.sourceOptions.size));
+    await picker.click();await p.locator('[data-catalog=saved]').click();
+    await p.locator('[data-template="saved:ai-request"]').click();
     const origin = await sourcePort.boundingBox();
     const from = { x: origin.x + origin.width / 2, y: origin.y + origin.height / 2 };
     const destination = { x: from.x - 280, y: from.y + 35 };
@@ -147,11 +156,13 @@ const fixture = {
     }));
     await p.keyboard.press('Control+z');
     assert.deepEqual(await counts(), beforeConnection);
-    await sourcePort.click(); await picker.selectOption('');
+    await sourcePort.click();await picker.click();await p.locator('[data-catalog=recent]').click();
+    check('The selected user template is available in recent blocks', await p.locator('[data-template="saved:ai-request"]').isVisible());
+    await p.locator('[data-template=""]').click();
     await p.mouse.move(destination.x, destination.y);
     check('The regular block remains available after using a template', await ghost.isVisible() && await ghost.locator('polygon').count() === 0);
     await p.keyboard.press('Escape');
-    await library.click(); await edit('ai-request');
+    await openLibrary(); await edit('ai-request');
     await p.locator('#block-def-name').fill('Обновлённый шаблон');
     await save.click();
     await card('ai-request').locator('[data-block-command=remove]').click();
@@ -169,7 +180,8 @@ const fixture = {
     check('Imported definitions are available for reuse', await card('ai-request').isVisible());
 
     await p.locator('[data-close]').click();
-    await p.locator('#tools [data-tool=ellipse]').click();
+    await p.locator('#tools [data-tool=figure]').click();
+    await p.locator('[data-form-tool=ellipse]').click();
     await p.mouse.move(stage.x + 660, stage.y + 380); await p.mouse.down();
     await p.mouse.move(stage.x + 817, stage.y + 466, { steps: 6 }); await p.mouse.up();
     const ellipse = p.locator('#ink [data-drawing]').last();

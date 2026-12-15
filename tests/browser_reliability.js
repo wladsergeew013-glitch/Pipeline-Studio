@@ -58,7 +58,7 @@ const fixture=()=>({format:'pipeline-studio',schemaVersion:6,id:'reliability',ti
    await p.evaluate(()=>{HTMLImageElement.prototype.decode=window.originalImageDecode;delete window.finishImageDecode;delete window.originalImageDecode;});
   }
   await p.evaluate(project=>Studio.activateDocument(project,{name:'Safe.html'}),fixture());
-  await p.locator('#tools [data-tool=rect]').click();
+  await p.locator('#tools [data-tool=figure]').click();await p.locator('[data-form-tool=rect]').click();
   await p.mouse.move(260,440);await p.mouse.down();await p.mouse.move(390,510,{steps:5});
   await p.locator('#ink .draft-ink').waitFor();
   await p.keyboard.press('Escape');await p.mouse.up();

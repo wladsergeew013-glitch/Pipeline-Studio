@@ -21,7 +21,7 @@ def pick_file(document=False,save=False,name=''):
     ctypes.windll.user32.GetForegroundWindow.restype=wintypes.HWND
     spec=OPENFILENAME();spec.lStructSize=ctypes.sizeof(spec);spec.hwndOwner=ctypes.windll.user32.GetForegroundWindow();spec.lpstrFile=ctypes.cast(buf,wintypes.LPWSTR);spec.nMaxFile=len(buf);spec.nFilterIndex=1
     spec.lpstrTitle='Сохранить документ Pipeline Studio' if save else 'Открыть документ Pipeline Studio' if document else 'Выбрать исходный файл'
-    spec.lpstrFilter='Документ Pipeline Studio\0*.html;*.htm\0\0' if save else 'Документ Pipeline Studio\0*.html;*.htm;*.json;*.drawio;*.xml\0\0' if document else 'Материалы\0'+';'.join('*'+e for e in sorted(EXTENSIONS))+'\0Все файлы\0*.*\0\0'
+    spec.lpstrFilter='Документ Pipeline Studio\0*.html;*.htm\0\0' if save else 'Схемы Studio и draw.io\0*.html;*.htm;*.json;*.drawio;*.xml\0Документы Pipeline Studio\0*.html;*.htm;*.json\0Схемы draw.io\0*.drawio;*.xml\0Все файлы\0*.*\0\0' if document else 'Материалы\0'+';'.join('*'+e for e in sorted(EXTENSIONS))+'\0Все файлы\0*.*\0\0'
     spec.Flags=0x00080000|0x00000008|0x00000800|(0x00000002 if save else 0x00001000);spec.lpstrDefExt='html' if save else None
     api=ctypes.windll.comdlg32.GetSaveFileNameW if save else ctypes.windll.comdlg32.GetOpenFileNameW
     api.argtypes=[ctypes.POINTER(OPENFILENAME)];api.restype=wintypes.BOOL

@@ -73,6 +73,32 @@ def num(v,default=0):
     try: return float(v)
     except (ValueError,TypeError): return default
 
+def flat_table(parent, records, ids, native):
+    """Recognize aligned rows in a swimlane or group without absorbing free-form diagrams."""
+    def value(ident,key):
+        return num(records[ident]['g'].get(key))
+    rows=[]
+    for ident in sorted(ids,key=lambda i:(value(i,'y'),value(i,'x'))):
+        cell=records[ident]
+        if cell.get('vertex')!='1' or value(ident,'width')<=0 or value(ident,'height')<=0:return None
+        if not native and ('text' not in cell['s'] and cell['s'].get('shape') not in ('text','rectangle','tableRow')):return None
+        if not rows or abs(value(rows[-1][0],'y')-value(ident,'y'))>1:rows.append([])
+        rows[-1].append(ident)
+    if not rows or (not native and 'group' in parent['s'] and len(rows)<2):return None
+    bottom=None
+    for row in rows:
+        if len(row)!=len(rows[0]):return None
+        if bottom is not None and abs(value(row[0],'y')-bottom)>1:return None
+        bottom=value(row[0],'y')+value(row[0],'height')
+        x=0
+        for cid,first in zip(row,rows[0]):
+            if abs(value(cid,'x')-x)>1 or abs(value(cid,'x')-value(first,'x'))>1:return None
+            if abs(value(cid,'height')-value(row[0],'height'))>1:return None
+            x+=value(cid,'width')
+        if abs(x-num(parent['g'].get('width')))>1:return None
+    if not native and abs(bottom-num(parent['g'].get('height')))>1:return None
+    return rows
+
 def color(s,default):
     if not s or s in ('default','inherit'): return default
     if s=='none': return 'transparent'
@@ -138,12 +164,20 @@ def import_drawio(raw: bytes, title='Сравнительная оценка в�
             px,py=pos(p,seen) if p in records else (0,0)
             positions[ident]=(px+num(g.get('x')),py+num(g.get('y')))
             return positions[ident]
-        table_ids=set()
+        table_ids=set();flat_rows={}
         for ident,a in records.items():
             budget.tick()
             declared=a['s'].get('shape')=='table'
-            if not declared and a['s'].get('childLayout')!='tableLayout':continue
+            native=declared or a['s'].get('childLayout')=='tableLayout'
+            if not native and not {'swimlane','group'}.intersection(a['s']):continue
             rowids=children[ident]
+            if rowids and all(not children[i] for i in rowids):
+                grid=flat_table(a,records,rowids,native)
+                if grid:
+                    table_ids.add(ident)
+                    flat_rows[ident]={row[0]:row for row in grid}
+                    continue
+            if not native:continue
             if (declared and not rowids) or (rowids and all(records[r]['s'].get('shape')=='tableRow' or children[r] and all(records[c].get('vertex')=='1' for c in children[r]) for r in rowids)):
                 table_ids.add(ident)
         def composite(a):return a['id'] in table_ids
@@ -163,7 +197,7 @@ def import_drawio(raw: bytes, title='Сравнительная оценка в�
             budget.tick()
             a=records[ident];s=a['s']
             if a.get('vertex')!='1' or 'edgeLabel' in s:continue
-            if 'group' in s or (not a['label'] and children[ident] and not composite(a)):continue
+            if not composite(a) and ('group' in s or (not a['label'] and children[ident])):continue
             own=owner(ident);owners[ident]=own
             if own!=ident:continue
             x,y=pos(ident);g=a['g'];w=max(60,num(g.get('width'),180));h=max(28,num(g.get('height'),70))
@@ -177,9 +211,9 @@ def import_drawio(raw: bytes, title='Сравнительная оценка в�
                'original':{'x':x,'y':y,'w':w,'h':h,'style':a.get('style','')}}
             if composite(a):
                 rows=[]; colWidths=[]
-                rowids=children[ident]
+                rowids=flat_rows.get(ident,children[ident])
                 for rid in sorted(rowids,key=lambda rid:num(records[rid]['g'].get('y'))):
-                    ra=records[rid]; cellids=sorted(children[rid],key=lambda cid:num(records[cid]['g'].get('x')))
+                    ra=records[rid]; cellids=sorted(flat_rows.get(ident,{}).get(rid,children[rid]),key=lambda cid:num(records[cid]['g'].get('x')))
                     if not cellids: continue
                     cells=[]
                     for cid in cellids:
@@ -188,10 +222,11 @@ def import_drawio(raw: bytes, title='Сравнительная оценка в�
                         cells.append({'text':label_text(ca['label']),'html':ca['label'],'rowspan':1,'colspan':1,
                             'fill':color(ca['s'].get('fillColor'),'#ffffff'),'material':mid,'sourceId':cid})
                     if not colWidths:colWidths=[num(records[cid]['g'].get('width'),140) for cid in cellids]
-                    rm=material(ra.get('link'),ra['label'])
+                    rm=material(ra.get('link'),ra['label']) if ident not in flat_rows else None
                     if rm and rm not in mids:mids.append(rm)
                     rows.append(cells)
                 n['table']={'cells':rows or [[{'text':'','rowspan':1,'colspan':1}]],'widths':colWidths or [180]}
+                if 'swimlane' in s and s.get('collapsible')!='0':n['table']['foldBody']=True
                 n['h']=max(h,35+len(rows)*36)
             nodes.append(n);byid[ident]=n
         def nodeowner(ident):

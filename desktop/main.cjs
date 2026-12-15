@@ -49,7 +49,12 @@ if(!app.requestSingleInstanceLock()){app.quit()}else{
     const result=await dialog.showOpenDialog(win,{title:'Подключить папку материалов',defaultPath:directory,properties:['openDirectory']});
     return result.canceled?null:result.filePaths[0];
    }
-   const filters=route==='pick'?[{name:'Материалы',extensions:[...EXTENSIONS].map(e=>e.slice(1))}]:[{name:route==='pick-save'?'Документ Pipeline Studio':data.format==='drawio'?'Схема draw.io':'Схемы Studio и draw.io',extensions:route==='pick-save'?['html','htm']:data.format==='drawio'?['drawio','xml']:['html','htm','json','drawio','xml']}];
+   const studio={name:'Документы Pipeline Studio',extensions:['html','htm','json']};
+   const drawio={name:'Схемы draw.io',extensions:['drawio','xml']};
+   const filters=route==='pick'?[{name:'Материалы',extensions:[...EXTENSIONS].map(e=>e.slice(1))}]
+    :route==='pick-save'?[{name:'Документ Pipeline Studio',extensions:['html','htm']}]
+    :data.format==='drawio'?[drawio,{name:'Все файлы',extensions:['*']}]
+    :[{name:'Схемы Studio и draw.io',extensions:[...studio.extensions,...drawio.extensions]},studio,drawio,{name:'Все файлы',extensions:['*']}];
    if(route==='pick-save'){
     const name=data.name||'Новый процесс.html';
     const result=await dialog.showSaveDialog(win,{title:'Сохранить документ Pipeline Studio',defaultPath:data.documentPath?path.join(directory,name):name,filters});
@@ -62,12 +67,21 @@ if(!app.requestSingleInstanceLock()){app.quit()}else{
    await officeViewer.open(file);
   }});
   if(app.isPackaged&&process.argv.some(a=>a.startsWith('pipelinestudio://'))){await handleArgs(process.argv);app.quit();return;}
-  win=new BrowserWindow({width:1440,height:940,minWidth:900,minHeight:600,title:'Pipeline Studio',show:!hidden,backgroundColor:'#f7f8fc',icon:path.join(__dirname,platform.icon),webPreferences:{preload:path.join(__dirname,'preload.cjs'),nodeIntegration:false,contextIsolation:true,sandbox:true,webSecurity:true,plugins:true}});
+  win=new BrowserWindow({titleBarStyle:'hidden',titleBarOverlay:{color:'#edf1fa',symbolColor:'#344865',height:32},width:1440,height:940,minWidth:900,minHeight:600,title:'Pipeline Studio',show:!hidden,backgroundColor:'#f7f8fc',icon:path.join(__dirname,platform.icon),webPreferences:{preload:path.join(__dirname,'preload.cjs'),nodeIntegration:false,contextIsolation:true,sandbox:true,webSecurity:true,plugins:true}});
   Menu.setApplicationMenu(null);
   ipcMain.handle('studio:file',async(event,route,data)=>{
    if(!isEditorSender(event,win.webContents,isEditorURL))throw Error('Команда доступна только редактору Studio');
    if(route==='office-viewer-settings')return {...officeViewer.get(),previewBundled:Boolean(findExecutable(bundledConverters))};
    if(route==='set-office-viewer')return officeViewer.set(data?.id);
+   if(route==='export-pdf'){
+    const label=path.win32.basename(String(data?.name||'Схема')).replace(/[<>:"|?*\p{Cc}]/gu,'').slice(0,180);
+    const result=await dialog.showSaveDialog(win,{title:'Сохранить схему в PDF',defaultPath:label+'.pdf',filters:[{name:'PDF',extensions:['pdf']}]});
+    if(result.canceled||!result.filePath)return {cancelled:true};
+    if(path.extname(result.filePath).toLowerCase()!=='.pdf')throw Error('Выберите файл PDF');
+    const pdf=await win.webContents.printToPDF({preferCSSPageSize:true,printBackground:true});
+    await writeAtomic(result.filePath,pdf);
+    return {filename:path.basename(result.filePath)};
+   }
    if(route==='export-table'){
     const {format,name,text}=data||{};
     if(!['csv','tsv','json'].includes(format)||typeof name!=='string'||typeof text!=='string')throw Error('Нужны данные таблицы и формат CSV, TSV или JSON');
