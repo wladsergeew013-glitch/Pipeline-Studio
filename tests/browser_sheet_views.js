@@ -63,6 +63,12 @@ const { playwright, launchOptions, launchTestDesktop } = require('./browser_runt
       assert.equal(fitted.sheet, 'detail');
       assert(fitted.z < .25, 'fit the large sheet on first visit');
       const detail = await panAndZoom(-800);
+      await p.locator('#inspection-back').click();
+      assert.deepEqual(await view(), first, 'return to the exact source view after inspecting a linked sheet');
+      assert.equal(await p.locator('#inspection-command').isVisible(), false);
+      await p.locator('[data-node=link] [data-node-sheet=detail]').click();
+      assert.deepEqual(await view(), detail);
+      await p.locator('#inspection-close').click();
       await list(0);
       assert.deepEqual(await view(), first);
       await tab(1).click();
@@ -74,6 +80,11 @@ const { playwright, launchOptions, launchTestDesktop } = require('./browser_runt
       assert.deepEqual(await view(), first);
       await p.locator('[data-node=link] [data-node-sheet=detail]').click();
       assert.deepEqual(await view(), detail);
+      await p.locator('#inspection-back').click();
+      assert.deepEqual(await view(), first);
+      await p.locator('#inspection-back').click();
+      assert.deepEqual(await view(), blank);
+      assert.equal(await p.locator('#inspection-command').isVisible(), false);
       await list(2);
       assert.deepEqual(await view(), blank);
       await p.evaluate(() => Studio.jumpToNode({ pageId: 'detail', nodeId: 'end' }));

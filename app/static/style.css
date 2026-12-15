@@ -1012,6 +1012,15 @@ button.close-button .ui-icon{width:24px;height:24px;stroke-width:2}
 .tool-split button.split-arrow svg{width:12px;height:12px}
 .inline-command{max-width:calc(100% - 88px);width:max-content;overflow:auto;scrollbar-width:thin}
 .inline-command>*{flex:none}
+#inspection-command{padding:4px 5px;gap:4px;overflow:hidden}
+#inspection-command button{border:0;min-height:28px;height:28px}
+#inspection-command #inspection-back{min-width:0;flex:0 1 auto;padding:0 9px 0 5px;gap:5px;color:#394bc3;background:#eff2ff;font-weight:600;white-space:nowrap}
+#inspection-command #inspection-back:hover{background:#e2e8ff}
+#inspection-back .ui-icon,#inspection-close .ui-icon{height:15px;width:15px;flex:none}
+#inspection-back span{border-left:1px solid #cbd4f5;padding-left:9px;margin-left:4px;max-width:min(36vw,300px);overflow:hidden;text-overflow:ellipsis;font-weight:400;color:#3a5074}
+#inspection-command #inspection-close{min-width:28px;width:28px;padding:4px;background:transparent}
+#inspection-command #inspection-close:hover{background:#eef1f8}
+.canvas-wrap:has(#connection-controls:not([hidden]),#tool-options:not([hidden]),#move-command:not([hidden]),#paste-command:not([hidden]),#label-scope:not([hidden])) #inspection-command{display:none}
 .inline-command label{display:flex;align-items:center;gap:5px;white-space:nowrap}
 .inline-command input[type=checkbox]{min-height:0}
 .inline-command select,.inline-command button{min-height:30px;font-size:12px}
