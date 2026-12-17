@@ -16,7 +16,7 @@ async function launchTestDesktop(profile,{cwd,args=[]}={}){
    '--studio-hidden','--studio-no-register','--studio-test-profile',profile,...args]
  });
  try{
-  await instance.evaluate(({app,BrowserWindow,dialog})=>{
+  await instance.evaluate(({app,BrowserWindow,dialog},runnerPid)=>{
    // Keep animation frames and screenshots running while the window is hidden.
    const keepRendering=win=>win.webContents.setBackgroundThrottling(false);
    BrowserWindow.getAllWindows().forEach(keepRendering);
@@ -27,7 +27,17 @@ async function launchTestDesktop(profile,{cwd,args=[]}={}){
     if(options?.title==='Есть несохранённые изменения'&&discard>=0)return discard;
     return original.apply(dialog,args);
    };
-  });
+   // An interrupted runner cannot reach its finally block. Signal 0 only
+   // checks whether that runner still exists. Keep this in the test instance.
+   const watch=setInterval(()=>{
+    try{process.kill(runnerPid,0);}
+    catch(error){
+     if(error.code!=='ESRCH')return;
+     clearInterval(watch);app.quit();
+    }
+   },1000);
+   watch.unref();
+  },process.pid);
   return instance;
  }catch(error){
   await instance.close().catch(()=>{});

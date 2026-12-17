@@ -34,6 +34,14 @@ const fixture=()=>({format:'pipeline-studio',schemaVersion:6,id:'versions',title
   await p.goto(pathToFileURL(path.resolve('Pipeline-Studio.html')).href);
   await p.waitForSelector('#home-new');
   await reset();
+  await el(node('t')).click({button:'right'});await el('[data-context=phantom-list]').click();
+  assert.equal(await el('[data-versions=places] .version-place').count(),1);
+  assert.equal(await el('[data-versions=places] [aria-current]').count(),0);
+  await p.keyboard.press('Escape');
+  await p.evaluate(()=>Studio.jumpToNode({pageId:'samples',nodeId:'color'}));
+  await el(node('color')).click({button:'right'});await el('[data-context=phantom-list]').click();
+  await el('[data-summary-use]').click();assert.deepEqual(await selected(),['report']);
+  await reset();
   await el(node('b')).dblclick();
   assert.match(await el('#text-save').innerText(),/ревизию/);
   await el('#text-save').click();

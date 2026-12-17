@@ -89,6 +89,10 @@ def check_presentation(obj):
         if not isinstance(control,dict) or not bounds.keys()<=control.keys():raise ValueError('Некорректный вид значка')
         for key,limits in bounds.items():number(control,key,*limits)
     for pg in obj.get('pages',[]):
+        for collection in ('nodes','edges','drawings','buses'):
+            for item in pg.get(collection,[]):
+                if 'canvasHidden' in item and not isinstance(item['canvasHidden'],bool):
+                    raise ValueError('Некорректная видимость объекта')
         for n in pg.get('nodes',[]):
             for key in ('offsetX','offsetY','anchorX','anchorY'):
                 number(n,key,-1e7,1e7)
@@ -164,6 +168,8 @@ def check_presentation(obj):
                 for point in route:
                     if not isinstance(point,dict) or not {'dx','dy'}<=point.keys():raise ValueError('Некорректная точка ручного маршрута')
                     for key in ('dx','dy'):number(point,key,-2e7,2e7)
+            if 'labelFill' in edge and (not isinstance(edge['labelFill'],str) or not re.fullmatch(r'transparent|#[0-9a-fA-F]{6}',edge['labelFill'])):
+                raise ValueError('Некорректный фон подписи связи')
             if 'labelAlign' in edge and edge['labelAlign'] not in ('left','center','right'):raise ValueError('Некорректное выравнивание подписи связи')
             if 'labelDisplay' in edge and edge['labelDisplay'] not in ('text','check','cross'):raise ValueError('Некорректный вид подписи связи')
             if 'decisionResult' in edge and edge['decisionResult'] not in ('yes','no','custom'):raise ValueError('Некорректный результат условия')

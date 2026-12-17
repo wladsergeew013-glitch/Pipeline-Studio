@@ -92,9 +92,19 @@ try{
     const frame=dialog.querySelector('iframe').getBoundingClientRect(),box=dialog.getBoundingClientRect();
     const header=dialog.querySelector('.modal-head').getBoundingClientRect();
     const close=dialog.querySelector('[data-close]').getBoundingClientRect();
-    return box.width>=innerWidth-18&&box.height>=innerHeight-18&&frame.width>=box.width-2&&
+    const top=document.querySelector('#window-title')?.getBoundingClientRect().bottom||0;
+    return box.width>=innerWidth-18&&box.height>=innerHeight-top-18&&frame.width>=box.width-2&&
+     header.top>=top&&close.top>=top&&box.bottom<=innerHeight&&
      Math.abs(frame.top-header.bottom)<=1&&Math.abs(frame.bottom-box.bottom)<=1&&close.width===24&&close.height===24;
    }));
+   await p.evaluate(()=>setUIScale(120));
+   check('At 120% all preview buttons clear the system title bar',await viewer.evaluate(dialog=>{
+    const top=document.querySelector('#window-title')?.getBoundingClientRect().bottom||0;
+    return [...dialog.querySelectorAll('.modal-head :is(button,a)')].filter(el=>el.offsetWidth).every(el=>{
+     const r=el.getBoundingClientRect();return r.top>=top&&r.right<=innerWidth;
+    });
+   }));
+   await p.evaluate(()=>setUIScale(100));
    const x=grip.x+grip.width/2,y=grip.y+grip.height/2;
    await p.mouse.move(x,y);await p.mouse.down();await p.mouse.move(x-100,y-70,{steps:6});await p.mouse.up();
    await p.waitForFunction(()=>!document.querySelector('.office-preview-dialog.modal-dragging'));

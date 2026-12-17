@@ -36,6 +36,39 @@ function readAccessState(file){
  }
 }
 const storedPaths=value=>Array.isArray(value)?value.filter(item=>typeof item==='string'&&path.isAbsolute(item)&&!item.includes('\0')):[];
+// The renderer only selects a revision within the chosen document's folder.
+const revisionFile=/^\d{13}-[a-f0-9]{12}-[a-f0-9]{24} [^<>:"/\\|?*\x00-\x1f]{1,60}\.json$/u;
+async function fileRevisions(file,{action,filename,text}){
+ const limit=40*1024*1024;
+ if(!['list','add','read'].includes(action))throw Error('Неизвестная команда ревизий');
+ if(action!=='list'&&(typeof filename!=='string'||!revisionFile.test(filename)))throw Error('Некорректное имя ревизии');
+ if(!(await fsp.stat(file)).isFile())throw Error('Файл схемы недоступен');
+ if(action==='add'){
+  if(typeof text!=='string'||Buffer.byteLength(text)>limit||JSON.parse(text)?.format!=='pipeline-studio')throw Error('Нужны данные схемы до 40 МБ');
+  if(digest(text).slice(0,24)!==filename.slice(27,51))throw Error('Ошибка проверки ревизии');
+ }
+ let dir=path.dirname(file);
+ for(const part of ['Ревизии',path.basename(file)]){
+  dir=path.join(dir,part);
+  if(action==='add')await fsp.mkdir(dir).catch(e=>{if(e.code!=='EEXIST')throw e;});
+  const st=await fsp.lstat(dir).catch(e=>{if(e.code==='ENOENT'&&action==='list')return null;throw e;});
+  if(!st)return [];
+  if(!st.isDirectory()||st.isSymbolicLink()||!inside(dir,path.dirname(file)))throw Error('Недоступная папка ревизий');
+ }
+ if(action==='list')return (await fsp.readdir(dir,{withFileTypes:true})).filter(x=>x.isFile()&&revisionFile.test(x.name)).map(x=>x.name);
+ const target=path.join(dir,filename);
+ if(action==='read'){
+  const st=await fsp.lstat(target);
+  if(!st.isFile()||st.size>limit)throw Error('Ревизия недоступна или превышает 40 МБ');
+  return fsp.readFile(target,'utf8');
+ }
+ // Exclusive creation protects existing versions, including simultaneous writes.
+ const handle=await fsp.open(target,'wx',0o600);
+ try{
+  try{await handle.writeFile(text);await handle.sync();}finally{await handle.close();}
+ }catch(err){await fsp.unlink(target).catch(()=>{});throw err;}
+ return {filename};
+}
 class FileBridge {
  constructor({root,state,picker,opener}){
   this.root=canonical(root);this.state=state;this.picker=picker;this.opener=opener;
@@ -90,10 +123,25 @@ class FileBridge {
   }
   if(['pick','pick-document','pick-save'].includes(route)){const chosen=await this.picker(route,data);if(!chosen)return {cancelled:true};if(route==='pick-save'&&!/\.html?$/i.test(chosen))throw Error('Сохраните документ как HTML');const p=this.remember(chosen,route!=='pick'),info=await this.metadata(p,route!=='pick');info.openURL=this.openURL(p);if(data.documentPath)info.path=portablePath(path.dirname(data.documentPath),p);return info;}
   const p=this.resolve(data);
-  if(route==='stat')return this.metadata(p);
+  if(route==='stat')return this.metadata(p,data.document===true&&/\.(html?|json|drawio|xml)$/i.test(p));
   if(route==='link')return {nativePath:p,openURL:this.openURL(p)};
-  if(route==='read-document'){if(!/\.(html?|json|drawio|xml)$/i.test(p))throw Error('Нужен документ Studio или схема draw.io');const stat=await fsp.stat(p);if(stat.size>40*1024*1024)throw Error('Документ слишком большой');return {text:await fsp.readFile(p,'utf8')};}
+  if(route==='read-document'){
+   if(!/\.(html?|json|drawio|xml)$/i.test(p))throw Error('Нужен документ Studio или схема draw.io');
+   // Reject folders and special files before opening, then check the actual handle.
+   if(!(await fsp.stat(p)).isFile())throw Error('По этому пути нет файла');
+   const file=await fsp.open(p,'r');
+   try{
+    const stat=await file.stat();
+    if(!stat.isFile()||stat.size>40*1024*1024)throw Error('Документ недоступен или превышает 40 МБ');
+    const bytes=await file.readFile();
+    return {text:bytes.toString('utf8'),digest:digest(bytes),filename:path.basename(p),size:bytes.length,lastModified:Math.floor(stat.mtimeMs)};
+   }finally{await file.close();}
+  }
   if(route==='open'||route==='folder'){const info=await this.metadata(p);if(info.state!=='ok')throw Error(info.detail);await this.opener(p,route==='folder');return {opened:true,nativePath:p};}
+  if(route==='file-revisions'){
+   if(!this.grants.has(key(p))||!/\.html?$/i.test(p))throw Error('Сначала откройте HTML проекта');
+   return fileRevisions(p,data);
+  }
   if(route==='save'){
    const run=async()=>{
     if(!this.grants.has(key(p))||!/\.html?$/i.test(p))throw Error('Сначала выберите HTML для сохранения');

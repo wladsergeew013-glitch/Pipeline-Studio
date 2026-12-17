@@ -57,8 +57,34 @@ const { playwright, launchOptions, launchTestDesktop } = require('./browser_runt
 
     for (const reader of [false, true]) {
       await open(reader);
+      assert.equal(await tab(0).getAttribute('draggable'),String(!reader));
+      const link = p.locator('[data-node=link] [data-node-sheet=detail]');
+      assert(await link.evaluate(button=>{
+        const node=button.closest('[data-node]').getBoundingClientRect(),icon=button.getBoundingClientRect();
+        return icon.top>=node.top && icon.right<=node.right && icon.right>node.right-icon.width && icon.top<node.top+icon.height;
+      }),'Sheet link is anchored inside the upper right corner');
+      const action = 'Перейти на лист «detail»';
+      assert.equal(await link.getAttribute('aria-label'), action);
+      const title = await link.getAttribute('title');
+      assert.equal(title.split('\n')[0], action);
+      assert.equal(title.includes('положение значка'), !reader);
+      assert.equal(await link.evaluate(el => getComputedStyle(el).cursor), 'pointer');
+      assert.notEqual(await link.locator('svg').innerHTML(), await p.locator('.canvas-pages [data-action=pages] svg').first().innerHTML());
+      if (!reader) {
+        const {x,y,width,height} = await link.boundingBox();
+        await p.mouse.move(x+width/2,y+height/2);
+        await p.mouse.down();
+        await p.mouse.move(x+width/2+40,y+height/2+20,{steps:5});
+        await p.mouse.up();
+        assert.equal((await view()).sheet,'overview','dragging the sheet icon must not follow the link');
+        assert(Math.abs((await link.boundingBox()).x-x-40)<2);
+        await link.click({button:'right'});
+        await p.locator('[data-sheet-corner]').click();
+        assert(Math.abs((await link.boundingBox()).x-x)<2);
+        await open(false); // Begin the navigation-only assertions with a clean history.
+      }
       const first = await panAndZoom(-200);
-      await p.locator('[data-node=link] [data-node-sheet=detail]').click();
+      await link.click();
       const fitted = await view();
       assert.equal(fitted.sheet, 'detail');
       assert(fitted.z < .25, 'fit the large sheet on first visit');
@@ -103,6 +129,25 @@ const { playwright, launchOptions, launchTestDesktop } = require('./browser_runt
     }
     await open(false);
     const first = await panAndZoom(-150);
+    const order=()=>p.evaluate(()=>Studio.state.project.pages.map(pg=>pg.id));
+    await tab(0).dragTo(tab(2));
+    assert.deepEqual(await order(),['detail','empty','overview']);
+    assert.deepEqual(await view(),first);
+    await tab(0).click({button:'right'});
+    await p.locator('[data-move-footer="1"]').click();
+    assert.deepEqual(await order(),['empty','detail','overview']);
+    await p.locator('.canvas-pages [data-action=pages]').click();
+    await p.locator('[data-move-sheet="2"][data-delta="-1"]').click();
+    await p.keyboard.press('Escape');
+    assert.deepEqual(await order(),['empty','overview','detail']);
+    assert.deepEqual(await view(),first);
+    const saved=await p.evaluate(async()=>Studio.parseDocumentText(await Studio.buildDocumentHTML(await Studio.portableProject())));
+    assert.deepEqual(saved.pages.map(pg=>pg.id),await order());
+    assert.equal(saved.pages[saved.viewState.page].nodes[0].processPage,'detail');
+    for(let i=0;i<3;i++)await p.keyboard.press('Control+z');
+    assert.deepEqual(await order(),['overview','detail','empty']);
+    assert.deepEqual(await view(),first);
+    console.log('PASS reorder by dragging, tab menu, list, preservation of active view, links, export and undo');
     await tab(1).click();
     assert((await view()).z < .25, 'another document with the same IDs gets fresh views');
     const detail = await panAndZoom(-450);
@@ -118,6 +163,30 @@ const { playwright, launchOptions, launchTestDesktop } = require('./browser_runt
     await p.locator('[data-delete-footer]').click();
     await p.locator('#delete-sheet-confirm').click();
     assert.deepEqual(await view(), detail, 'deleting a preceding sheet preserves the view by ID');
+    for (const [tool,cursor] of [['pan','grab'],['pen','crosshair']]) {
+      await p.evaluate(tool=>Studio.setTool(tool),tool);
+      await p.keyboard.press('Escape');
+      assert.deepEqual(await p.evaluate(()=>[Studio.state.tool,document.querySelector('#stage').style.cursor]),[tool,cursor]);
+    }
+    await p.evaluate(()=>{
+      Studio.setTool('select');
+      for(let i=0;i<8;i++)Studio.state.project.pages.push(Studio.Core.createPage('Длинный лист '+i));
+      Studio.render();
+    });
+    for (const zoom of [80,100,120,130]) {
+      await p.evaluate(zoom=>{setUIScale(zoom);Studio.render();},zoom);
+      const aligned = await p.locator('.canvas-pages').evaluate(nav=>{
+        const tabs=nav.querySelector('#canvas-page-tabs');
+        if(tabs.clientHeight===tabs.offsetHeight)tabs.style.paddingBottom='10px';
+        const y=[...nav.querySelectorAll('button')].map(b=>b.getBoundingClientRect().top);
+        return tabs.scrollWidth>tabs.clientWidth && Math.max(...y)-Math.min(...y)<1;
+      });
+      assert(aligned,'sheet strip aligned at '+zoom+'%');
+      await p.locator('[data-footer-page]').last().evaluate(btn=>btn.click());
+      assert(await p.locator('#canvas-page-tabs').evaluate(tabs=>
+        tabs.querySelector('[aria-current]').getBoundingClientRect().right<=tabs.getBoundingClientRect().right+1));
+      await tab(0).evaluate(btn=>btn.click());
+    }
     assert.deepEqual(errors, []);
     console.log('PASS document isolation, delete, undo and changed tab index');
   } finally {

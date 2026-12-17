@@ -111,7 +111,29 @@ const fixture=()=>({id:'review',format:'pipeline-studio',schemaVersion:6,title:'
    return !!new DOMParser().parseFromString(html,'text/html').head.querySelector('meta[name="pipeline-studio-mode"][content="editable"]')&&
     Studio.parseDocumentText(html).title==='Written by the browser';
   }));
-  await p.screenshot({path:path.join(B,'qa/review-browser.png')});check('New browser scenarios have no JavaScript errors',errors.length===0);
+  await p.screenshot({path:path.join(B,'qa/review-browser.png')});
+  await p.evaluate(async()=>{
+   const handle=Studio.document.handle;
+   Studio.change(()=>Studio.state.project.title='Unsaved browser revision');
+   await Studio.closeProject();
+   const writer=await handle.createWritable();
+   await writer.write(await Studio.buildDocumentHTML({...Studio.state.project,title:'Browser file replaced outside Studio'}));
+   await writer.close();
+   window.dispatchEvent(new Event('focus'));
+  });
+  const recent=p.locator('.recent-item').filter({has:p.locator('strong',{hasText:'Writable.html'})});
+  await recent.locator('[data-state=changed]').waitFor();
+  check('The browser shows both the linked file and draft when the source has changed',await recent.locator('[data-recent-draft]').isVisible()&&await recent.locator('time').isVisible());
+  await p.evaluate(()=>{window.showOpenFilePicker=async()=>[await (await navigator.storage.getDirectory()).getFileHandle('Writable.html')]});
+  await p.locator('#home-open').click();await p.locator('[data-version=file]').waitFor();
+  await p.mouse.click(15,100);await p.keyboard.press('Escape');
+  check('Escape closes the version choice after focus leaves the dialog',await p.locator('.modal').count()===0);
+  await recent.locator('[data-choice=file]').click();await p.locator('#stage').waitFor();
+  check('Browser recents fetch the current file through the saved handle',await p.evaluate(()=>Studio.state.project.title==='Browser file replaced outside Studio'&&!Studio.state.fileDirty));
+  await p.evaluate(()=>Studio.closeProject());
+  await p.locator('.recent-item:has([data-state=recovery]) [data-recent]').click();await p.locator('#stage').waitFor();
+  check('The previous browser draft reopens without write access to the original',await p.evaluate(()=>Studio.state.project.title==='Unsaved browser revision'&&Studio.state.fileDirty&&!Studio.document.handle));
+  check('New browser scenarios have no JavaScript errors',errors.length===0);
  }finally{
   await browser.close();await new Promise(resolve=>host.close(resolve));fs.writeFileSync(path.join(B,'qa/browser-review-regressions.json'),JSON.stringify({checks,errors},null,2));assert(base.startsWith(path.join(B,'qa')+path.sep+'review-browser-'));fs.rmSync(base,{recursive:true,force:true});
  }

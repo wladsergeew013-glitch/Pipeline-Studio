@@ -1,5 +1,5 @@
 """Real loopback/file tests. Native dialogs/openers injected; no user files touched."""
-import json,sys,tempfile,threading,unittest
+import hashlib,json,sys,tempfile,threading,unittest
 from pathlib import Path
 from urllib.request import Request,urlopen
 from urllib.error import HTTPError
@@ -51,6 +51,18 @@ class LocalTests(unittest.TestCase):
         outside=Path(self.tmp.name)/'outside.pptx';outside.write_bytes(b'presentation');self.picked=outside;m=self.command('pick',{})[1];new=LocalFiles(self.root,self.files.state);self.assertEqual(new.resolve({'nativePath':str(outside)}),outside);self.assertEqual(new.open_key(outside),m['openKey'])
     def test_16_document_folder_resolves_relative_sources(self):
         folder=Path(self.tmp.name)/'document';folder.mkdir();doc=folder/'Diagram.html';doc.write_text('<script id="pipeline-document">{}</script>');source=folder/'image.png';source.write_bytes(b'image');self.picked=doc;self.command('pick-document',{});self.assertEqual(self.command('stat',{'path':'image.png','documentPath':str(doc)})[1]['state'],'ok')
+    def test_document_read_matches_current_bytes_and_digest(self):
+        doc=self.root/'Процесс.html'
+        data={'nativePath':str(doc)}
+        for text in ['Старая версия','Новая версия']:
+            payload=text.encode()
+            doc.write_bytes(payload)
+            status,version=self.command('read-document',data)
+            self.assertEqual(status,200)
+            self.assertEqual((version['text'],version['filename']),(text,doc.name))
+            self.assertEqual(version['digest'],hashlib.sha256(payload).hexdigest())
+            self.assertEqual(self.command('stat',{**data,'document':True})[1]['digest'],version['digest'])
+        self.assertEqual(self.command('read-document',{'nativePath':str(self.file)})[0],400)
     def test_17_save_to_exact_chosen_html(self):
         doc=self.root/'Diagram.html';doc.write_text('<script id="pipeline-document">{}</script>');self.picked=doc;meta=self.command('pick-document',{})[1];text='<script id="pipeline-document">{"revision":2}</script>';self.assertEqual(self.command('save',{'nativePath':str(doc),'digest':meta['digest'],'text':text})[0],200);self.assertEqual(doc.read_text(),text)
     def test_18_save_conflict_preserves_external_change(self):
@@ -100,5 +112,27 @@ class LocalTests(unittest.TestCase):
         self.picked=doc
         with patch.object(Path,'read_bytes',side_effect=AssertionError('oversized bytes read')):
             self.assertEqual(self.command('pick-document',{})[0],400)
+
+    def test_file_revisions_travel_with_the_document_and_never_overwrite(self):
+        project=self.root/'Схема.html'
+        project.write_text('original',encoding='utf-8')
+        text=json.dumps({'format':'pipeline-studio','id':'sample','pages':[]})
+        name='1797428228103-000000000001-'+hashlib.sha256(text.encode()).hexdigest()[:24]+' Первый вариант.json'
+        def revision(action,**fields):
+            return self.command('file-revisions',dict(nativePath=str(project),action=action,**fields))
+        self.assertEqual(revision('list')[0],403)
+        self.files.remember(project,document=True)
+        self.assertEqual(revision('list'),(200,[]))
+        self.assertFalse((project.parent/'Ревизии').exists())
+        self.assertEqual(revision('add',filename=name,text=text)[0],200)
+        self.assertEqual(revision('list'),(200,[name]))
+        self.assertEqual(revision('add',filename=name,text=text)[0],409)
+        self.assertEqual(revision('read',filename='../'+name)[0],400)
+        moved=self.root.with_name('После переноса')
+        self.root.rename(moved)
+        project=moved/project.name
+        self.files.remember(project,document=True)
+        self.assertEqual(revision('read',filename=name),(200,text))
+        self.assertEqual(project.read_text('utf-8'),'original')
 
 if __name__=='__main__':unittest.main(verbosity=2)

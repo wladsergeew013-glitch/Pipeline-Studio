@@ -24,9 +24,9 @@ const handleArgs=async(args,version=++externalOpenVersion,workingDirectory)=>{
   if(version!==externalOpenVersion)return;
   const openToken=await win.webContents.executeJavaScript('Studio.ready.then(()=>Studio.reserveDocumentOpen())');
   if(version!==externalOpenVersion)return;
-  const p=bridge.remember(doc,true),info=await bridge.metadata(p,true),source=await bridge.command('read-document',{nativePath:p});
+  const p=bridge.remember(doc,true),source=await bridge.command('read-document',{nativePath:p});
   if(version!==externalOpenVersion)return;
-  await win.webContents.executeJavaScript('Studio.openDocumentText('+JSON.stringify(source.text)+','+JSON.stringify({name:info.filename,nativePath:p,nativeDigest:info.digest,openToken})+')');
+  await win.webContents.executeJavaScript('Studio.openDocumentText('+JSON.stringify(source.text)+','+JSON.stringify({name:source.filename,nativePath:p,nativeDigest:source.digest,fileStamp:{size:source.size,lastModified:source.lastModified},openToken})+')');
  }
  if(win&&!hidden){if(win.isMinimized())win.restore();win.show();win.focus();}
 };
@@ -115,7 +115,7 @@ if(!app.requestSingleInstanceLock()){app.quit()}else{
      return {url:pathToFileURL(file).href};
     }finally{await handle.close();}
    }
-   if(!['pick','pick-document','pick-folder','pick-save','stat','link','read-document','open','folder','save'].includes(route))throw Error('Неизвестная команда');
+   if(!['pick','pick-document','pick-folder','pick-save','stat','link','read-document','open','folder','save','file-revisions'].includes(route))throw Error('Неизвестная команда');
    return bridge.command(route,data);
   });
   win.webContents.on('will-navigate',(event,url)=>{if(!isEditorURL(url)){event.preventDefault();external(url).catch(e=>dialog.showErrorBox('Не удалось открыть источник',e.message));}});

@@ -393,7 +393,7 @@ function descendants(pg,id,g=graph(pg)){
  return seen;
 }
 function collapseState(pg,collapsed=new Set()){
- const g=graph(pg),roots=pg.nodes.filter(n=>n.collapsible&&collapsed.has(n.id)).map(n=>n.id),rootSet=new Set(roots),sets=new Map(),candidates=new Set();
+ const g=graph(pg),roots=pg.nodes.filter(n=>n.collapsible&&collapsed.has(n.id)&&!Array.isArray(n.collapseMembers)).map(n=>n.id),rootSet=new Set(roots),sets=new Map(),candidates=new Set();
  for(const id of roots){const ds=descendants(pg,id,g);sets.set(id,ds);for(const x of ds)candidates.add(x);}
  const visible=new Set(pg.nodes.filter(n=>!candidates.has(n.id)).map(n=>n.id));
  // Keep one root in a cycle without leaking the whole cycle or depending on list order.
@@ -404,7 +404,10 @@ function collapseState(pg,collapsed=new Set()){
  const queue=[...visible];for(let i=0;i<queue.length;i++){const id=queue[i];if(rootSet.has(id))continue;for(const next of g.adj.get(id)||[])if(!visible.has(next)){visible.add(next);queue.push(next);}}
  const hidden=new Set(pg.nodes.filter(n=>!visible.has(n.id)).map(n=>n.id)),active=roots.filter(id=>visible.has(id)),owner=new Map(),owners=new Map();
  for(const r of active)for(const id of sets.get(r))if(hidden.has(id)){if(!owners.has(id))owners.set(id,[]);owners.get(id).push(r);if(!owner.has(id))owner.set(id,r);}
- const labels=pg.nodes.filter(n=>n.type==='label'&&collapsed.has(n.id)).map(n=>[n.id,C.labelFoldIds(pg,n)]).filter(([,ids])=>ids.size);
+ // Explicit folds are independent of graph reachability, including other
+ // incoming lines. A selected member never implicitly hides its successors.
+ const labels=pg.nodes.filter(n=>collapsed.has(n.id)&&(n.type==='label'||n.collapsible&&Array.isArray(n.collapseMembers)))
+  .map(n=>[n.id,n.type==='label'?C.labelFoldIds(pg,n):C.explicitMembers(pg,n,'collapseMembers')]).filter(([,ids])=>ids.size);
  for(const [id,members] of labels){
   if(hidden.has(id)||labels.some(([other,ids])=>other!==id&&ids.has(id)&&!hidden.has(other)))continue;
   active.push(id);sets.set(id,members);
@@ -776,7 +779,9 @@ function visiblePorts(n,edges=[]){
 }
 function components(pg){const map=new Map(pg.nodes.map(n=>[n.id,[]]));
  const link=(a,b)=>{if(map.has(a)&&map.has(b)){map.get(a).push(b);map.get(b).push(a);}};
- for(const e of pg.edges)link(e.source,e.target);for(const n of pg.nodes){if(n.anchorId)link(n.id,n.anchorId);if(n.type==='label'&&Array.isArray(n.labelMembers))for(const id of n.labelMembers)link(n.id,id);}
+ for(const e of pg.edges)link(e.source,e.target);for(const n of pg.nodes){if(n.anchorId)link(n.id,n.anchorId);if(n.type==='label'&&Array.isArray(n.labelMembers))for(const id of n.labelMembers)link(n.id,id);
+  if(n.collapsible&&Array.isArray(n.collapseMembers))for(const id of n.collapseMembers)link(n.id,id);
+ }
  const seen=new Set(),out=[];for(const n of pg.nodes){if(seen.has(n.id))continue;const q=[n.id],ids=new Set();while(q.length){const id=q.pop();if(seen.has(id))continue;seen.add(id);ids.add(id);q.push(...map.get(id));}out.push(ids);}return out;
 }
 function display(pg,folds=new Set(),compact=true,folded=new Set(),options={}){
@@ -932,7 +937,16 @@ function bundleRoutes(d){
   // Several sources and destinations share one spine. Keep source→target pairs.
   const vertical=bus.orientation!=='horizontal',terminals=new Map();
   const key=(e,role)=>{const n=e[role],pt=C.edgeEndpoint(ns.get(n),e,role);return n+'|'+pt.side+'|'+pt.x.toFixed(3)+'|'+pt.y.toFixed(3);};
-  for(const e of es)for(const role of ['source','target']){const k=key(e,role),n=e[role],p=e[role+'Port'];let t=terminals.get(k);if(!t){t={id:k,node:n,port:p,tip:C.edgeEndpoint(ns.get(n),e,role),source:false,target:false,arrow:false};terminals.set(k,t);}t[role]=true;if(role==='target'&&e.arrow)t.arrow=true;}
+  for(const e of es)for(const role of ['source','target']){
+   const k=key(e,role);let t=terminals.get(k);
+   if(!t){
+    t={id:k,node:e[role],port:e[role+'Port'],tip:C.edgeEndpoint(ns.get(e[role]),e,role),source:false,target:false,arrow:false,owner:e};
+    terminals.set(k,t);
+   }else t.owner=null; // Shared taps keep the comb's appearance.
+   t[role]=true;
+   if(role==='target'&&e.arrow)t.arrow=true;
+   if(role==='target'?e.endDot:e.startDot)t.dot=true;
+  }
   const all=[...terminals.values()],sources=all.filter(t=>t.source),targets=all.filter(t=>t.target),coord=vertical?'x':'y';
   const start=Math.max(...sources.map(t=>t.tip[coord])),end=Math.min(...targets.map(t=>t.tip[coord]));
   let axis=Number.isFinite(bus.axis)?bus.axis:(start<end?(start+end)/2:(Math.min(...all.map(t=>t.tip[coord]))+Math.max(...all.map(t=>t.tip[coord])))/2);
@@ -942,7 +956,8 @@ function bundleRoutes(d){
    if(!clear(axis)){const candidates=obstacles.flatMap(n=>vertical?[n.x-36,n.x+n.w+36]:[n.y-36,n.y+n.h+36]).filter(clear);candidates.sort((a,b)=>Math.abs(a-axis)-Math.abs(b-axis));if(candidates.length)axis=candidates[0];}
   }
   const entries=[],segments=[];for(const t of all){const tap=terminalTap(t.tip,axis,vertical,ns.get(t.node)),join=tap.join;
-   t.join=join;t.path=tap;entries.push({join,node:t.node});const points=t.arrow?[...t.path.points].reverse():t.path.points,path=pathData(points);if(bus.style==='wire')path.d=roundedPath(points);segments.push({...path,arrow:t.arrow,node:t.node});
+   t.join=join;t.path=tap;entries.push({join,node:t.node});const points=t.arrow?[...t.path.points].reverse():t.path.points,path=pathData(points);if(bus.style==='wire')path.d=roundedPath(points);
+   segments.push({...path,arrow:t.arrow,node:t.node,owner:t.owner,startDot:t.dot&&!t.arrow});
   }
   const values=entries.map(e=>vertical?e.join.y:e.join.x),lo=Math.min(...values),hi=Math.max(...values),trunk=pathData(vertical?[{x:axis,y:lo},{x:axis,y:hi}]:[{x:lo,y:axis},{x:hi,y:axis}]);
   const handle={...entries[0].join},empty=pathData([]),center=handle,anchor=all[0].tip;
@@ -1169,7 +1184,7 @@ function tableMetrics(n){
  const classBar=view?34:0;
  if(n.summaryRows&&!y)y=48;
  const layout=tableFieldBoxes(n,fieldHeights,y+classBar),header=layout.grid.y+classBar;
- const footer=(n.materials||[]).length?(C.measureSources?C.measureSources(n):40):0;
+ const footer=n.materials?.length&&n.materialBadgeMode!=='table'?(C.measureSources?C.measureSources(n):40):0;
  return {widths,heights,fieldHeights,propertyHeader,fieldBoxes:layout.boxes,cards:cards?.boxes,centers:centers.map((c,r)=>heights[r]?header+c+1.5:Math.max(1,header-17)),header,groupHeader,dataBottom:layout.total,footer,total:layout.total+footer+3};
 }
 function cellTarget(project,target){const pg=project.pages.find(p=>p.id===target?.pageId),n=pg?.nodes.find(n=>n.id===target.nodeId);if(!n?.table)return null;
@@ -1519,6 +1534,10 @@ C.hyphenateRussian=text=>String(text||'').replace(/[А-Яа-яЁё]{4,}/g,word=>
   for(let i=0;i<queue.length;i++){
    const current=queue[i],node=nodes.get(current.id);
    if(node?.relativeLock===false||node?.type==='label')continue;
+   if(Array.isArray(node?.moveMembers)){
+    for(const next of C.explicitMembers(pg,node,'moveMembers'))if(next!==id&&!current.blocked.has(next))out.add(next);
+    continue;
+   }
    const local=current.id===id&&excluded!==null?excluded:node?.relativeExcluded;
    const blocked=Array.isArray(local)&&local.length?new Set([...current.blocked,...local]):current.blocked;
    // A shared block can continue through another path with fewer exclusions.
@@ -1582,7 +1601,7 @@ C.hyphenateRussian=text=>String(text||'').replace(/[А-Яа-яЁё]{4,}/g,word=>
  function rectangleHits(d,pg,rect,contain=true){const inside=p=>p.x>=rect.x&&p.x<=rect.x+rect.w&&p.y>=rect.y&&p.y<=rect.y+rect.h,box=n=>contain?n.x>=rect.x&&n.y>=rect.y&&n.x+n.w<=rect.x+rect.w&&n.y+n.h<=rect.y+rect.h:n.x<=rect.x+rect.w&&n.x+n.w>=rect.x&&n.y<=rect.y+rect.h&&n.y+n.h>=rect.y;
   const segment=(a,b)=>{if(inside(a)||inside(b))return true;let t0=0,t1=1;for(const [p,q] of [[a.x-b.x,a.x-rect.x],[b.x-a.x,rect.x+rect.w-a.x],[a.y-b.y,a.y-rect.y],[b.y-a.y,rect.y+rect.h-a.y]]){if(!p){if(q<0)return false;}else{const t=q/p;if(p<0)t0=Math.max(t0,t);else t1=Math.min(t1,t);if(t0>t1)return false;}}return true;};
   const path=points=>points.length&&(contain?points.every(inside):points.some((p,i)=>i&&segment(points[i-1],p))),nodes=new Set(d.nodes.filter(n=>n.type!=='summary'&&box(n)).map(n=>n.id)),edges=new Set(),drawings=new Set(),buses=new Set(),ns=new Map(d.nodes.map(n=>[n.id,n])),bundle=C.bundleRoutes(d);for(const e of d.edges)if(!e.proxy&&path(bundle.routes.get(e.id)?.points||C.edgePath(e,ns)?.points||[]))edges.add(e.id);for(const b of bundle.buses){const parts=[b.lead,b.trunk,...(b.segments||[]),...d.edges.filter(e=>e.bus===b.id).map(e=>bundle.routes.get(e.id))].filter(p=>p?.points?.length);if(parts.length&&(contain?parts.every(p=>path(p.points)):parts.some(p=>path(p.points)))){buses.add(b.id);for(const e of d.edges)if(e.bus===b.id)edges.delete(e.id);}}
-  for(const drawing of pg.drawings||[]){const host=drawing.anchor&&ns.get(drawing.anchor);if(drawing.anchor&&!host)continue;const points=(drawing.points||[]).map(p=>({x:p.x+(host?.x||0),y:p.y+(host?.y||0)}));if(['rect','ellipse'].includes(drawing.type)&&points.length>1){const a=points[0],b=points.at(-1);if(box({x:Math.min(a.x,b.x),y:Math.min(a.y,b.y),w:Math.abs(a.x-b.x),h:Math.abs(a.y-b.y)}))drawings.add(drawing.id);}else if(path(points))drawings.add(drawing.id);}return {nodes,edges,drawings,buses};
+  for(const drawing of pg.drawings||[]){if(drawing.canvasHidden&&!d.showHidden)continue;const host=drawing.anchor&&ns.get(drawing.anchor);if(drawing.anchor&&!host)continue;const points=(drawing.points||[]).map(p=>({x:p.x+(host?.x||0),y:p.y+(host?.y||0)}));if(['rect','ellipse'].includes(drawing.type)&&points.length>1){const a=points[0],b=points.at(-1);if(box({x:Math.min(a.x,b.x),y:Math.min(a.y,b.y),w:Math.abs(a.x-b.x),h:Math.abs(a.y-b.y)}))drawings.add(drawing.id);}else if(path(points))drawings.add(drawing.id);}return {nodes,edges,drawings,buses};
  }
  function bulkPatch(pg,selection,patch,category='all'){const out=C.clone(pg);for(const [list,kind] of [['nodes','node'],['edges','edge'],['buses','bus'],['drawings','drawing']])for(const item of out[list]||[]){if(!(selection[kind]||[]).includes(item.id)||(category!=='all'&&category!==(kind==='node'?item.type:kind)))continue;if((item.editLocked&&!Object.hasOwn(patch,'editLocked'))||(kind==='edge'&&out.buses?.find(b=>b.id===item.bus)?.editLocked))continue;for(const [key,value] of Object.entries(patch)){const allowed={node:['editLocked','color','fill','fontSize','relativeLock','collapsible','locked','autoSize','tableAutoSize','tableWordWrap','branchSymmetry','branchGap'],edge:['editLocked','color','arrow','arrowStart','dashed','parentRole','style','labelCentered'],bus:['editLocked','color','symmetry','alignGap','style'],drawing:['editLocked','color','width']};if(!allowed[kind].includes(key)||(key.startsWith('branch')&&item.type!=='decision')||(key.startsWith('table')&&!item.table))continue;if(key==='color'){item[kind==='drawing'?'color':kind==='node'?'stroke':'stroke']=value;}else if(key==='tableAutoSize'&&item.table)C.setTableAutoSize(item,value);else if(key==='tableWordWrap'&&item.table)item.table.wordWrap=value;else if(key==='symmetry'&&kind==='bus'){item.symmetry=value;item.autoAlign=value;}else if(key==='autoSize'&&kind==='node'){if(value){item.autoBaseW=item.w;item.autoBaseH=item.h;item.autoProportional??=false;}item.autoSize=value;}else item[key]=value;}}return out;}
  Object.assign(C,{edgeRelationship,relativeDescendantsGraph,relativeChain,relativeMovementGraph,normalizeV6,display,dragPlan,rectangleHits,bulkPatch,combSymmetry});
@@ -1599,7 +1618,11 @@ Core.deleteSelection=function(pg,selection){
  for(const b of pg.buses||[])if(b.editLocked){buses.delete(b.id);for(const e of pg.edges.filter(e=>e.bus===b.id)){edges.delete(e.id);keep(e.source);keep(e.target);}}
  for(const id of required)nodes.delete(id);
  let added=true;while(added){added=false;for(const n of pg.nodes)if(n.anchorId&&nodes.has(n.anchorId)&&!nodes.has(n.id)&&!required.has(n.id)){nodes.add(n.id);added=true;}}
- const out=Core.clone(pg);out.nodes=out.nodes.filter(n=>!nodes.has(n.id));for(const n of out.nodes)if(n.type==='label'&&n.labelMembers)n.labelMembers=n.labelMembers.filter(id=>!nodes.has(id));out.edges=out.edges.filter(e=>!edges.has(e.id)&&!nodes.has(e.source)&&!nodes.has(e.target));out.drawings=(out.drawings||[]).filter(d=>!drawings.has(d.id)&&!nodes.has(d.anchor));out.groups?.forEach(g=>g.members=g.members.filter(id=>!nodes.has(id)));out.buses=(out.buses||[]).filter(b=>!buses.has(b.id));for(const e of out.edges)if(buses.has(e.bus))delete e.bus;Core.cleanBuses(out,pg);return JSON.stringify(out)===JSON.stringify(pg)?pg:out;
+ const out=Core.clone(pg);out.nodes=out.nodes.filter(n=>!nodes.has(n.id));
+ for(const n of out.nodes)for(const key of ['labelMembers','collapseMembers','moveMembers']){
+  if(Array.isArray(n[key]))n[key]=n[key].filter(id=>!nodes.has(id));
+ }
+ out.edges=out.edges.filter(e=>!edges.has(e.id)&&!nodes.has(e.source)&&!nodes.has(e.target));out.drawings=(out.drawings||[]).filter(d=>!drawings.has(d.id)&&!nodes.has(d.anchor));out.groups?.forEach(g=>g.members=g.members.filter(id=>!nodes.has(id)));out.buses=(out.buses||[]).filter(b=>!buses.has(b.id));for(const e of out.edges)if(buses.has(e.bus))delete e.bus;Core.cleanBuses(out,pg);return JSON.stringify(out)===JSON.stringify(pg)?pg:out;
 };
 
 (function(C){const arrange=C.arrange,autoLayout=C.autoLayout;
@@ -1649,6 +1672,7 @@ Core.insertSelection=function(pg,fragment,{dx=38,dy=38,copyMode}={}){
   delete n.commentSourceId;
   if(n.commentHost)n.commentHost=ids.get(n.commentHost)||null;
   if(Array.isArray(n.relativeExcluded))n.relativeExcluded=remap(n.relativeExcluded);
+  for(const key of ['collapseMembers','moveMembers'])if(Array.isArray(n[key]))n[key]=remap(n[key]);
   if(n.type==='label')n.labelMembers=remap(n.labelMembers);
   n.anchorId=ids.get(n.anchorId)||null;
   n.offsetX=(n.offsetX||0)+dx;n.offsetY=(n.offsetY||0)+dy;
@@ -1944,20 +1968,31 @@ Core.duplicateSelection=(pg,selection)=>Core.insertSelection(pg,Core.captureSele
   {id:'red',title:'Красный',fill:'#f8cecc',stroke:'#b85450',color:'#692724'},
   {id:'purple',title:'Фиолетовый',fill:'#e1d5e7',stroke:'#9673a6',color:'#4f315e'}
  ];
- const styleKeys={node:['fill','stroke','borderWidth','borderStyle','color','fontSize','bold','italic','underline','align','verticalAlign'],cell:['fill','stroke','color','fontSize','bold','italic','align'],edge:['stroke','width','dashed','linePattern','arrow','arrowStart','startDot','endDot','tipSize','style','labelColor','fontSize'],bus:['stroke','width','dashed','style'],drawing:['color','width']};
+ const styleKeys={node:['fill','stroke','borderWidth','borderStyle','color','fontSize','bold','italic','underline','align','verticalAlign'],cell:['fill','stroke','color','fontSize','bold','italic','align'],edge:['stroke','width','dashed','linePattern','arrow','arrowStart','startDot','endDot','tipSize','labelColor','fontSize','labelAlign','labelFill','labelRuns'],bus:['stroke','width','dashed','linePattern'],drawing:['color','width']};
  const defaults={fill:'#ffffff',stroke:'#9aa8bf',color:'#18283f',fontSize:13,bold:false,italic:false,align:'left',width:2,dashed:false,arrow:true,arrowStart:false,style:'orthogonal',labelColor:'#53647e',relativeLock:true,collapsible:false,branchSymmetry:false,branchGap:64,symmetry:false,autoAlign:false,alignGap:64,locked:false,editLocked:false,autoSize:false};
  function propertySnapshot(obj,kind,mode='style',includeLocks=false){
   let keys=mode==='fill'?['fill']:mode==='behavior'?(kind==='node'?['relativeLock','movementScope','collapsible','autoSize',...(obj.type==='decision'?['branchSymmetry','branchGap']:[])]:kind==='bus'?['symmetry','autoAlign','alignGap']:kind==='edge'?['parentRole','flow','labelCentered']:[]):styleKeys[kind]||[];
   if(mode==='behavior'&&includeLocks)keys=[...keys,'locked','editLocked'];
-  if(mode==='fill'&&!['node','cell'].includes(kind))keys=[];
+  if(mode==='fill'&&!['node','cell'].includes(kind))keys=kind==='edge'?['labelFill']:[];
   const values={};for(const key of keys)values[key]=obj[key]??(key==='align'&&kind==='node'?'center':defaults[key])??(key==='flow'||key==='labelCentered'?true:key==='parentRole'?'source':undefined);
   if(mode==='behavior'&&kind==='node'&&obj.table){values.tableAutoSize=!!obj.table.autoSize;values.tableWordWrap=obj.table.wordWrap||'words';}
+  if(kind==='edge'&&mode==='style'){
+   // An absent override must restore the rendered default on the destination.
+   // Keep routing, label content and segment ownership local to each edge.
+   for(const key of keys)values[key]=obj[key]===undefined?undefined:C.clone(obj[key]);
+   return {kind,mode,includeLocks,values,labelLength:(obj.label||'').length};
+  }
   return {kind,mode,includeLocks,values};
  }
  function applyProperties(obj,kind,snapshot){
   if(obj.editLocked)throw Error('Элемент защищён от правки');
   const allowed=propertySnapshot(obj,kind,snapshot.mode,snapshot.includeLocks).values,out=C.clone(obj);let count=0;
   for(const [key,value] of Object.entries(snapshot.values))if(key in allowed){if(key==='tableAutoSize')C.setTableAutoSize(out,value);else if(key==='tableWordWrap')out.table.wordWrap=value;else if(value===undefined)delete out[key];else out[key]=C.clone(value);count++;}
+  if(kind==='edge'&&snapshot.kind==='edge'&&snapshot.mode==='style'&&Array.isArray(out.labelRuns)){
+   const length=(obj.label||'').length;
+   out.labelRuns=out.labelRuns.map(run=>({...run,end:run.end===snapshot.labelLength?length:Math.min(length,run.end)}))
+    .filter(run=>run.start<run.end);
+  }
   if(!count)throw Error('У этих объектов нет совместимых свойств');return out;
  }
  Object.assign(C,{display,exclusiveBranches,setEdgeSymmetry,moveNodes,THEMES,propertySnapshot,applyProperties});
@@ -1976,7 +2011,13 @@ Core.duplicateSelection=(pg,selection)=>Core.insertSelection(pg,Core.captureSele
    if(roots.some(k=>ids.has(k)))for(const k of roots)if(!ids.has(k)){ids.add(k);added=true;}
   }}return ids;
  }
- function expandedFolds(pg,folds){const out=new Set(folds);for(const id of folds)for(const k of coupledRoots(pg,id))if(pg.nodes.find(n=>n.id===k)?.collapsible)out.add(k);return out;}
+ C.foldRoots=(pg,id)=>{
+  if(Array.isArray(pg.nodes.find(n=>n.id===id)?.collapseMembers))return new Set([id]);
+  const roots=coupledRoots(pg,id);
+  for(const node of pg.nodes)if(Array.isArray(node.collapseMembers))roots.delete(node.id);
+  return roots;
+ };
+ function expandedFolds(pg,folds){const out=new Set(folds);for(const id of folds)for(const k of C.foldRoots(pg,id))if(pg.nodes.find(n=>n.id===k)?.collapsible)out.add(k);return out;}
  function shift(d,ids,dx,dy){const ns=new Map(d.nodes.map(n=>[n.id,n]));for(const id of ids){const n=ns.get(id);if(!n||n.locked||n.anchorId)continue;n.x+=dx;n.y+=dy;}
   for(const n of d.nodes)if(n.anchorId&&ids.has(n.anchorId)&&!n.locked){const h=ns.get(n.anchorId);if(h){n.x=h.x+(n.anchorX||0);n.y=h.y+(n.anchorY||0);}}
  }
@@ -2101,7 +2142,7 @@ Core.duplicateSelection=(pg,selection)=>Core.insertSelection(pg,Core.captureSele
   }
  }
  function display(pg,folds=new Set(),compact=true,folded=new Set(),options={}){
-  pg=commentScene(pg);
+  pg=canvasScene(pg,options.showHidden);
   if(options.tableClassViews)pg={...pg,nodes:pg.nodes.map(n=>{
    if(folded.has(n.id))return n;
    const view=C.tableClassState(n.table,options.tableClassViews.get(C.rowKey(pg.id,n.id)));
@@ -2293,10 +2334,11 @@ Core.duplicateSelection=(pg,selection)=>Core.insertSelection(pg,Core.captureSele
   if(kind==='bus'){const b=out.buses.find(b=>b.id===id);b.symmetry=b.autoAlign=false;out.symmetrySets=(out.symmetrySets||[]).filter(s=>!s.edges.every(eid=>out.edges.find(e=>e.id===eid)?.bus===id));}else if(kind==='condition')out.nodes.find(n=>n.id===id).branchSymmetry=false;else out.symmetrySets.find(s=>s.id===id).enabled=false;return out;
  }
  function bulkPatch(pg,selection,patch,category='all'){
-  const out=C.clone(pg),allowed={node:['title','fill','color','textColor','stroke','fontSize','bold','italic','align','w','h','autoSize','relativeLock','collapsible','collapseBoundary','locked','editLocked','branchSymmetry','branchGap','branchCrossings','type','tableAutoSize','tableWordWrap','tableBodyPosition'],edge:['label','color','stroke','width','labelColor','fontSize','arrow','arrowStart','dashed','style','parentRole','labelCentered','editLocked'],bus:['title','color','stroke','width','dashed','style','symmetry','alignGap','orientation','allowCrossings','moveTogether','editLocked'],drawing:['color','width','editLocked']};
+  const out=C.clone(pg),allowed={node:['title','fill','color','textColor','stroke','borderWidth','borderStyle','fontSize','bold','italic','underline','verticalAlign','align','w','h','autoSize','relativeLock','collapsible','collapseBoundary','locked','editLocked','branchSymmetry','branchGap','branchCrossings','type','tableAutoSize','tableWordWrap','tableBodyPosition'],edge:['label','color','stroke','width','labelColor','labelAlign','labelFill','fontSize','arrow','arrowStart','startDot','endDot','tipSize','dashed','linePattern','style','parentRole','labelCentered','editLocked'],bus:['title','color','stroke','width','dashed','linePattern','style','symmetry','alignGap','orientation','allowCrossings','moveTogether','editLocked'],drawing:['color','width','editLocked']};
   for(const [list,kind] of [['nodes','node'],['edges','edge'],['buses','bus'],['drawings','drawing']])for(const item of out[list]||[]){if(!(selection[kind]||[]).includes(item.id)||(category!=='all'&&category!==kind&&category!==(kind==='node'?item.type:kind)))continue;if((item.editLocked&&!Object.hasOwn(patch,'editLocked'))||(kind==='edge'&&out.buses?.find(b=>b.id===item.bus)?.editLocked))continue;
    for(const [key,value] of Object.entries(patch)){if(!allowed[kind].includes(key))continue;if(kind==='node'&&item.locked&&['w','h','autoSize','tableAutoSize'].includes(key))continue;if(key==='tableBodyPosition'&&!['center','header'].includes(value))throw Error('Некорректное положение портов таблицы');if(key.startsWith('branch')&&item.type!=='decision'||key.startsWith('table')&&!item.table)continue;
-    if(key==='title'){item.title=value;delete item.html;}else if(key==='color')item[kind==='drawing'?'color':'stroke']=value;else if(key==='textColor')item.color=value;
+    if(key==='label'){if(item.label!==value){delete item.labelRuns;delete item.decisionResult;}item.label=value;}
+    else if(key==='title'){if(item.title!==value){delete item.html;delete item.styleRuns;}item.title=value;}else if(key==='color')item[kind==='drawing'?'color':'stroke']=value;else if(key==='textColor')item.color=value;
     else if(key==='type'){if(['block','decision','comment','note'].includes(item.type)&&['block','decision','comment'].includes(value)&&!item.table)item.type=value;}
     else if(key==='tableAutoSize')C.setTableAutoSize(item,value);else if(key==='tableWordWrap')item.table.wordWrap=value;
     else if(key==='symmetry'){item.symmetry=item.autoAlign=value;out.symmetrySets=(out.symmetrySets||[]).filter(s=>!s.edges.every(id=>out.edges.find(e=>e.id===id)?.bus===item.id));}
@@ -2527,6 +2569,20 @@ Core.openImportedConnections=function(pg){
 };
 Core.previewSize=material=>material?.previewSize&&['w','h'].every(k=>Number.isFinite(material.previewSize[k])&&material.previewSize[k]>0&&material.previewSize[k]<=10000)?material.previewSize:null;
 Core.materialBadgeSize=node=>node.materialBadgeSize&&['w','h'].every(k=>Number.isFinite(node.materialBadgeSize[k])&&node.materialBadgeSize[k]>=20&&node.materialBadgeSize[k]<=1600)?node.materialBadgeSize:null;
+Core.sourceItemWidthRange=[48,1500];
+Core.sourceTableWidthRange=[180,1600];
+function validSourceLabels(labels){
+ if(!Array.isArray(labels))return false;
+ const seen=new Set(),[min,max]=Core.sourceItemWidthRange;
+ for(const entry of labels){
+  if(!entry||typeof entry.id!=='string'||seen.has(entry.id))return false;
+  seen.add(entry.id);
+  if(entry.width!==undefined&&(!Number.isInteger(entry.width)||entry.width<min||entry.width>max))return false;
+  if(entry.tag!==undefined&&(typeof entry.tag!=='string'||entry.tag.length>40))return false;
+  if(entry.title!==undefined&&(typeof entry.title!=='string'||entry.title.length>500))return false;
+ }
+ return true;
+}
 Core.nodeControlScaleRange=[50,250];
 Core.nodeControlOffsetLimit=10000;
 const nodeControlKeys=['status','collapse','label-fold','label-scope','sheet','task'];
@@ -2572,6 +2628,9 @@ Core.validatePresentation=function(project){
  };
  for(const m of project.materials||[])if(m.version!==undefined&&(!Number.isSafeInteger(m.version)||m.version<1))throw Error('Некорректная версия материала');
  for(const pg of project.pages||[]){
+  for(const list of [pg.nodes,pg.edges,pg.drawings,pg.buses])for(const obj of list||[]){
+   if(obj.canvasHidden!==undefined&&typeof obj.canvasHidden!=='boolean')throw Error('Некорректная видимость объекта');
+  }
   for(const n of pg.nodes||[]){
    for(const key of ['offsetX','offsetY','anchorX','anchorY'])number(n,key,-1e7,1e7);
    const validRect=rect=>rect&&['x','y','w','h'].every(key=>Number.isFinite(rect[key])&&rect[key]>=(['w','h'].includes(key)?0.01:0))&&rect.x+rect.w<=1.00001&&rect.y+rect.h<=1.00001;
@@ -2630,7 +2689,14 @@ Core.validatePresentation=function(project){
    if(n.materialBadgeLineStyle!==undefined&&(typeof n.materialBadgeLineStyle!=='string'||!Object.hasOwn(Core.sourceLeaderStyles,n.materialBadgeLineStyle)))throw Error('Некорректный вид линии источников');
    if(n.materialBadgeAnchor!==undefined&&!Core.materialBadgeAnchor(n))throw Error('Некорректная точка крепления плашки источников');
    if(n.materialBadgeSize!==undefined&&!Core.materialBadgeSize(n))throw Error('Некорректный размер плашки источников');
-   if(n.materialBadgeMode!==undefined&&!['full','icons','compact','hidden'].includes(n.materialBadgeMode))throw Error('Некорректный режим плашки источников');
+   if(n.sourceLabels!==undefined&&!validSourceLabels(n.sourceLabels))throw Error('Некорректное оформление источников блока');
+   if(n.materialBadgeMode!==undefined&&!['full','table','icons','compact','hidden'].includes(n.materialBadgeMode))throw Error('Некорректный режим плашки источников');
+   if(n.sourceTable!==undefined){
+    const t=n.sourceTable,[min,max]=Core.sourceTableWidthRange;
+    if(!t||typeof t!=='object'||Array.isArray(t)||
+     t.width!==undefined&&(!Number.isInteger(t.width)||t.width<min||t.width>max)||
+     t.header!==undefined&&typeof t.header!=='boolean')throw Error('Некорректные настройки таблицы источников');
+   }
    if(n.materialBadgeCompact!==undefined&&typeof n.materialBadgeCompact!=='boolean')throw Error('Некорректный вид плашки источников');
    validateCollapseIcon(n);
    if(n.nodeControls!==undefined&&(!n.nodeControls||typeof n.nodeControls!=='object'||Array.isArray(n.nodeControls)||
@@ -2649,6 +2715,7 @@ Core.validatePresentation=function(project){
    for(const key of ['labelOffsetX','labelOffsetY','sourcePortOffset','targetPortOffset'])number(edge,key,-1e7,1e7);
    if(edge.manualRoute!==undefined&&(!Array.isArray(edge.manualRoute)||edge.manualRoute.length>4096||
     edge.manualRoute.some(point=>!point||!['dx','dy'].every(key=>Number.isFinite(point[key])&&Math.abs(point[key])<=2e7))))throw Error('Некорректные точки ручного маршрута');
+   if(edge.labelFill!==undefined&&edge.labelFill!=='transparent'&&(typeof edge.labelFill!=='string'||!/^#[0-9a-f]{6}$/i.test(edge.labelFill)))throw Error('Некорректный фон подписи связи');
    if(edge.labelAlign!==undefined&&!['left','center','right'].includes(edge.labelAlign))throw Error('Некорректное выравнивание подписи связи');
    if(edge.labelDisplay!==undefined&&!['text','check','cross'].includes(edge.labelDisplay))throw Error('Некорректный вид подписи связи');
    if(edge.decisionResult!==undefined&&!['yes','no','custom'].includes(edge.decisionResult))throw Error('Некорректный результат условия');
@@ -2814,9 +2881,12 @@ Core.commentHost=function(pg,node){
 Core.hiddenComment=function(pg,node){
  return !!(node.commentSourceId&&Core.commentHost(pg,node)?.materials?.includes(node.commentSourceId));
 };
-function commentScene(pg){
- const hidden=new Set(pg.nodes.filter(n=>Core.hiddenComment(pg,n)).map(n=>n.id));
- if(!hidden.size)return pg;
+// Keep the full sheet as the source for summaries, history and internal links.
+// Filtering is a view operation, including when a hidden endpoint breaks a comb.
+function canvasScene(pg,showHidden){
+ const hidden=new Set(pg.nodes.filter(n=>Core.hiddenComment(pg,n)||!showHidden&&n.canvasHidden).map(n=>n.id));
+ const buses=new Set(!showHidden?(pg.buses||[]).filter(b=>b.canvasHidden).map(b=>b.id):[]);
+ if(!hidden.size&&!buses.size&&(showHidden||!pg.edges.some(e=>e.canvasHidden)))return pg;
  const attached=new Map();
  for(const node of pg.nodes)if(node.anchorId){
   if(!attached.has(node.anchorId))attached.set(node.anchorId,[]);
@@ -2824,7 +2894,8 @@ function commentScene(pg){
  }
  for(const id of hidden)for(const child of attached.get(id)||[])hidden.add(child);
  return Core.cleanBuses({...pg,nodes:pg.nodes.filter(n=>!hidden.has(n.id)),
-  edges:pg.edges.filter(edge=>!hidden.has(edge.source)&&!hidden.has(edge.target)).map(edge=>({...edge})),
+  edges:pg.edges.filter(edge=>!hidden.has(edge.source)&&!hidden.has(edge.target)&&
+   (showHidden||!edge.canvasHidden&&!buses.has(edge.bus))).map(edge=>({...edge})),
   groups:(pg.groups||[]).map(group=>({...group,members:(group.members||[]).filter(id=>!hidden.has(id))}))});
 }
 {
@@ -2838,19 +2909,37 @@ function commentScene(pg){
    pg={...pg,collapseMode:'nodes',nodes:pg.nodes.map(n=>n.type==='label'&&folds.has(n.id)?
     {...n,labelMembers:[...Core.labelFoldIds(source,n)]}:n)};
   }
-  if(!id||!pg.nodes.some(n=>n.id===id&&n.type==='label'))return display(pg,folds,compact,folded,options);
-  pg=commentScene(pg);
+  if(!id||!pg.nodes.some(n=>n.id===id&&n.type==='label')){
+   const scene=display(pg,folds,compact,folded,options);
+   if(options.showHidden)scene.showHidden=true;
+   return scene;
+  }
+  pg=canvasScene(pg,options.showHidden);
   const members=Core.labelMemberIds(pg,id);members.add(id);
   const ids=Core.withInternalJunctions(pg,members);
   const scoped={...pg,nodes:pg.nodes.filter(n=>ids.has(n.id)),edges:pg.edges.filter(e=>ids.has(e.source)&&ids.has(e.target)),groups:[],collapseMode:'nodes'};
   const expanded=new Set(folds);expanded.delete(id);
-  return {...display(scoped,expanded,compact,folded,options),labelScope:id};
+  return {...display(scoped,expanded,compact,folded,options),labelScope:id,showHidden:!!options.showHidden};
+ };
+ Core.explicitMembers=(pg,node,key)=>{
+  const chosen=new Set(node[key]),ids=new Set([node.id]);
+  for(const n of pg.nodes)if(chosen.has(n.id)&&!n.junction&&!n.importPoint&&n.type!=='label'&&!(key==='moveMembers'&&n.locked))ids.add(n.id);
+  const result=Core.withInternalJunctions(pg,ids,true);
+  result.delete(node.id);
+  return result;
  };
  Core.dragPlan=(pg,selection,folds,mode={})=>{
   if(mode.oneTimeScope)return oneTimeDragPlan(pg,selection,mode.oneTimeScope);
   const byId=new Map(pg.nodes.map(n=>[n.id,n]));
-  const regular=[...selection].filter(id=>byId.get(id)?.type!=='label');
+  const exact=[...selection].map(id=>byId.get(id)).filter(n=>n?.relativeLock&&Array.isArray(n.moveMembers));
+  const regular=[...selection].filter(id=>byId.get(id)?.type!=='label'&&!exact.includes(byId.get(id)));
   const plan=dragPlan(pg,regular,folds,mode);
+  for(const node of exact){
+   if(node.locked||node.editLocked){plan.locked.push(node.id);continue;}
+   plan.ids.add(node.id);
+   for(const id of Core.explicitMembers(pg,node,'moveMembers'))if(!byId.get(id)?.locked)plan.ids.add(id);
+  }
+  if(exact.length)for(const id of plan.ids)for(const n of pg.nodes)if(n.anchorId===id&&!n.locked)plan.ids.add(n.id);
   for(const id of selection)if(byId.get(id)?.type==='label'){
    const label=byId.get(id);
    if(label.locked||label.editLocked)plan.locked.push(id);
@@ -2895,6 +2984,10 @@ function commentScene(pg){
   for(const pg of project.pages){
    const ids=new Set(pg.nodes.map(n=>n.id));
    for(const n of pg.nodes){
+    for(const key of ['collapseMembers','moveMembers']){
+     if(Array.isArray(n[key]))n[key]=[...new Set(n[key].filter(id=>id!==n.id&&ids.has(id)))];
+     else delete n[key];
+    }
     if(n.task){const task=Core.nodeTask(n);if(task)n.task=task;else delete n.task;}
     if(n.type==='label'){
      if(!['sign','frame','hidden'].includes(n.labelMode))n.labelMode='sign';
@@ -3148,6 +3241,7 @@ Core.tableTemplate=function(type){
 };
 Core.summaryProperties=Object.freeze({
  number:'Номер блока',title:'Текст блока',type:'Тип объекта',sheet:'Лист',shape:'Форма',extra:'Дополнительные поля',conditions:'Условия',
+ status:'Статус',responsible:'Ответственный',deadline:'Срок исполнения',
  incoming:'Входящие связи',outgoing:'Исходящие связи',materials:'Число материалов',width:'Ширина, px',height:'Высота, px',x:'X, px',y:'Y, px',fontSize:'Размер шрифта',fill:'Заливка',swatch:'Цвет',sameFill:'На листе',id:'Идентификатор'
 });
 Core.summaryDefaults=['number','title','type'];
@@ -3156,14 +3250,45 @@ Core.summaryBlockRef=(pageId,nodeId)=>({kind:'block',pageId,nodeId,rowId:'@block
 // Count matching objects on the report sheet. The legend can live on
 // another sheet, so reference colours do not inflate the totals.
 const fillKey=n=>JSON.stringify([n.type,String(n.fill||'#ffffff').toLowerCase()]);
-Core.sameFillBlocks=(page,source)=>page.nodes.filter(n=>Core.canSummarize(n)&&n!==source&&fillKey(n)===fillKey(source));
-function blockValues(n,pg,keys,fillCount){
+Core.sameFillBlocks=(page,source)=>page.nodes.filter(n=>Core.canSummarize(n)&&!n.canvasHidden&&n!==source&&fillKey(n)===fillKey(source));
+// Status notes can be attached at either end of a connector. Only use direct
+// neighbours, so a decision never inherits the status of the next stage.
+function stageNotes(pg,nodes){
+ const notes=new Map();
+ const add=(id,comment)=>{
+  if(comment?.type!=='comment')return;
+  if(!notes.has(id))notes.set(id,new Set());
+  notes.get(id).add(comment);
+ };
+ for(const edge of pg.edges||[]){
+  add(edge.source,nodes.get(edge.target));
+  add(edge.target,nodes.get(edge.source));
+ }
+ return notes;
+}
+function stageValues(node,notes){
+ const values={status:new Set(),responsible:new Set(),deadline:new Set()};
+ for(const note of [node,...(notes.get(node.id)||[])]){
+  for(const line of (note.title||'').split('\n')){
+   const match=line.match(/^\s*(Статус(?:\s+[^:]+)?|Ответственный|Срок(?: исполнения)?)\s*:\s*(.+?)\s*$/iu);
+   if(!match)continue;
+   const label=match[1].toLowerCase();
+   values[label.startsWith('статус')?'status':label.startsWith('срок')?'deadline':'responsible'].add(match[2]);
+  }
+ }
+ return values;
+}
+function blockValues(n,pg,keys,fillCount,notesFor){
+ let fields;
  const types={label:'Кулиса',comment:'Комментарий',block:'Этап',decision:'Условие',note:'Примечание',text:'Текстовое поле',table:'Таблица',image:'Изображение',ellipse:'Событие'};
  const shapes={rounded:'Скруглённый прямоугольник',rectangle:'Прямоугольник',diamond:'Ромб',oval:'Овал',circle:'Круг',triangle:'Треугольник',hexagon:'Шестиугольник',trapezoid:'Трапеция',parallelogram:'Параллелограмм'};
  const value=key=>{
   switch(key){
    case 'number':return n.blockNumber;
    case 'sheet':return pg.title;
+   case 'status':case 'responsible':case 'deadline':
+    fields??=stageValues(n,notesFor(pg));
+    return [...fields[key]].join('\n');
    case 'type':return n.customBlock?.name||types[n.type]||n.type;
    case 'shape':return n.customBlock?.name||shapes[n.shape]||n.shape||({block:'Прямоугольник',decision:'Ромб',text:'Без контура',comment:'Комментарий'})[n.type]||types[n.type];
    case 'conditions':return n.type==='decision'?(n.conditions||pg.edges.filter(e=>e.source===n.id&&!Core.edgeRelationship(pg,e)?.annotation).map(e=>Core.edgeCaption(e,n).text)).join('\n'):'';
@@ -3263,13 +3388,18 @@ Core.refreshReferences=function(project){
  const pages=new Map(project.pages.map(pg=>[pg.id,new Map(pg.nodes.map(n=>[n.id,n]))]));
  const find=ref=>pages.get(ref?.pageId)?.get(ref?.nodeId);
  const counts=new Map();
+ const notes=new Map();
+ function notesFor(pg){
+  if(!notes.has(pg))notes.set(pg,stageNotes(pg,pages.get(pg.id)));
+  return notes.get(pg);
+ }
  function countOn(pg,source){
   if(!counts.has(pg)){
    const grouped=new Map();
-   for(const n of pg.nodes)if(Core.canSummarize(n))grouped.set(fillKey(n),(grouped.get(fillKey(n))||0)+1);
+   for(const n of pg.nodes)if(Core.canSummarize(n)&&!n.canvasHidden)grouped.set(fillKey(n),(grouped.get(fillKey(n))||0)+1);
    counts.set(pg,grouped);
   }
-  return (counts.get(pg).get(fillKey(source))||0)-Number(pages.get(pg.id)?.get(source.id)===source);
+  return (counts.get(pg).get(fillKey(source))||0)-Number(!source.canvasHidden&&pages.get(pg.id)?.get(source.id)===source);
  }
  // Summaries store stable source row IDs. Keep their own row IDs for outgoing links.
  for(const pg of project.pages)for(const n of pg.nodes){
@@ -3280,7 +3410,7 @@ Core.refreshReferences=function(project){
   const rows=n.summaryRows.map(ref=>{
    const source=find(ref),t=source?.table,index=t?.rowIds.indexOf(ref.rowId);
    if(ref.kind==='block')return Core.canSummarize(source)?
-    blockValues(source,sheets.get(ref.pageId),n.table.summaryLayout?.properties||Core.summaryDefaults,source=>countOn(pg,source)):[{text:'Объект недоступен',color:'#a03737'}];
+    blockValues(source,sheets.get(ref.pageId),n.table.summaryLayout?.properties||Core.summaryDefaults,source=>countOn(pg,source),notesFor):[{text:'Объект недоступен',color:'#a03737'}];
    if(!t||source.summaryRows||source.phantomOf||index<0)return [{text:'Строка недоступна',color:'#a03737'}];
    if(t.cells[index].length*length>100000)throw Error('Сводная таблица слишком велика');
    return t.cells[index].map(cell=>cell?{...Core.clone(cell),rowspan:1,colspan:1}:{text:''});

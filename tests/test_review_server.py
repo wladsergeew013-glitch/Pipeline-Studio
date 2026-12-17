@@ -185,13 +185,14 @@ class ReviewServerTests(unittest.TestCase):
         code,_,headers=self.editor.call('/media/'+uploaded['asset']);self.assertEqual(code,400);self.assertNotIn('X-Injected',headers)
 
     def test_13_presentation_values_cannot_reach_html_as_markup(self):
-        for where in ['cell','bus','drawing','version','wordWrap','node']:
+        for where in ['cell','bus','drawing','version','wordWrap','node','labelFill']:
             for value in ['13"><img src=x onerror=alert(1)>',False,{},float('inf')]:
                 p=self.project();pg=p['pages'][0]
                 if where=='cell':pg['nodes'][0]['table']={'cells':[[{'fontSize':value}]]}
                 elif where=='wordWrap':pg['nodes'][0]['table']={'cells':[[{'text':'OK'}]],'wordWrap':value}
                 elif where=='version':p['materials']=[{'id':'v','version':value}]
                 elif where=='node':pg['nodes'][0]['fontSize']=value
+                elif where=='labelFill':pg['edges']=[{'id':'e','source':pg['nodes'][0]['id'],'target':pg['nodes'][0]['id'],'labelFill':value}]
                 else:pg['buses' if where=='bus' else 'drawings']=[{'id':'bad','width':value}]
                 self.assertEqual(self.editor.call('/api/project','PUT',p)[0],400,(where,value))
 

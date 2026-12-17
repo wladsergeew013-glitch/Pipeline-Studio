@@ -91,6 +91,39 @@ class LocalFiles:
         if os.name!='nt':raise ValueError('Открытие в системной программе доступно в Windows')
         if folder:subprocess.Popen(['explorer.exe','/select,',str(p)])
         else:os.startfile(str(p))
+    def file_revisions(self,p,data):
+        action=data.get('action')
+        if str(p) not in self.grants or p.suffix.lower() not in ('.html','.htm') or not p.is_file():
+            raise PermissionError('Сначала откройте HTML проекта')
+        if action not in ('add','list','read'):raise ValueError('Неизвестная команда ревизий')
+        pattern=re.compile(r'[0-9]{13}-[a-f0-9]{12}-[a-f0-9]{24} [^<>:"/\\|?*\x00-\x1f]{1,60}\.json')
+        filename=data.get('filename','')
+        if action!='list' and not pattern.fullmatch(filename):raise ValueError('Некорректное имя ревизии')
+        limit=40*1024*1024
+        if action=='add':
+            content=data['text'].encode('utf-8')
+            if len(content)>limit or hashlib.sha256(content).hexdigest()[:24]!=filename[27:51]:
+                raise ValueError('Ошибка проверки ревизии')
+            parsed=json.loads(content)
+            if not isinstance(parsed,dict) or parsed.get('format')!='pipeline-studio':raise ValueError('Нужны данные схемы')
+        folder=p.parent
+        for part in ('Ревизии',p.name):
+            folder=folder/part
+            if action=='add':folder.mkdir(exist_ok=True)
+            if action=='list' and not folder.exists():return []
+            if folder.is_symlink() or folder.resolve()!=folder or not folder.is_dir():raise PermissionError('Недоступная папка ревизий')
+        if action=='list':return [f.name for f in folder.iterdir() if pattern.fullmatch(f.name) and not f.is_symlink() and f.is_file()]
+        file=folder/filename
+        if action=='read':
+            if file.is_symlink() or not file.is_file() or file.stat().st_size>limit:raise ValueError('Ревизия недоступна или превышает 40 МБ')
+            return file.read_text('utf-8')
+        with file.open('xb') as out:
+            try:out.write(content);out.flush();os.fsync(out.fileno())
+            except OSError:
+                out.close()
+                file.unlink(missing_ok=True)
+                raise
+        return {'filename':filename}
     def command(self,route,data):
         if route in ('pick','pick-document','pick-save'):
             with self.dialog_lock:p=self.picker(document=route!='pick',save=route=='pick-save',name=data.get('name','') if route=='pick-save' else '')
@@ -104,11 +137,22 @@ class LocalFiles:
                 except ValueError:info['path']=''
             return info
         p=self.resolve(data)
-        if route=='stat':return self.metadata(p)
+        document=p.suffix.lower() in ('.html','.htm','.json','.drawio','.xml')
+        if route=='stat':return self.metadata(p,document=document and data.get('document') is True)
+        if route=='read-document':
+            if not document:raise ValueError('Нужен документ Studio или схема draw.io')
+            if not p.is_file():raise FileNotFoundError('Файл недоступен')
+            with p.open('rb') as src:
+                st=os.fstat(src.fileno())
+                if st.st_size>40*1024*1024:raise ValueError('Документ превышает 40 МБ')
+                content=src.read()
+            return dict(text=content.decode('utf-8-sig'),digest=hashlib.sha256(content).hexdigest(),
+                        filename=p.name,size=len(content),lastModified=int(st.st_mtime*1000))
         if route=='link':return {'nativePath':str(p),'openKey':self.open_key(p)}
         if route in ('open','folder'):
             if not p.is_file():raise FileNotFoundError('Исходный файл перемещён или удалён: '+str(p))
             self.opener(p,folder=route=='folder');return {'opened':True,'nativePath':str(p)}
+        if route=='file-revisions':return self.file_revisions(p,data)
         if route=='save':
             if str(p) not in self.grants or p.suffix.lower() not in ('.html','.htm'):raise PermissionError('Сначала выберите HTML для сохранения')
             text=data.get('text','')

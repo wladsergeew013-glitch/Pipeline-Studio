@@ -27,6 +27,15 @@ const doc=()=>({format:'pipeline-studio',schemaVersion:6,id:'v073',title:'Про
   await filter('format').selectOption('doc');await filter('usage').selectOption('used');
   await p.locator('#registry-search').fill('Guide.docx');
   check('External format, location search and usage from an inline block link can be combined',JSON.stringify(await listed())==='["guide"]');
+  check('Source edit and replace commands use labelled icons',await p.locator('[data-medit],[data-mreplace]').evaluateAll(els=>els.length===2&&els.every(b=>b.title&&b.getAttribute('aria-label')&&b.querySelector('svg')&&!b.textContent.trim())));
+  await p.locator('[data-usage=guide]').click();
+  check('Usage identifies the source, sheet, block number and inline binding',await p.locator('.usage-source strong').isVisible()&&await p.locator('.usage-targets h3').count()===1&&(await p.locator('.usage-number').first().innerText()).includes('№')&&(await p.locator('.usage-targets').innerText()).includes('Ссылка в тексте'));
+  check('Usage places return, material title and totals in one row',await p.locator('.usage-source').evaluate(row=>{
+    const centres=[...row.children].map(element=>{const box=element.getBoundingClientRect();return box.top+box.height/2;});
+    return centres.length===3&&Math.max(...centres)-Math.min(...centres)<2&&row.scrollWidth<=row.clientWidth;
+  }));
+  await p.locator('#usage-return').click();
+  check('Return from usage preserves source filters',await p.locator('#registry-search').inputValue()==='Guide.docx'&&await filter('format').inputValue()==='doc'&&await filter('usage').inputValue()==='used');
   await p.locator('#registry-reset').click();await filter('availability').selectOption('uncertain');
   check('External availability preserves the uncertain status separately from unavailable sources',JSON.stringify(await listed())==='["web"]');
   await section('internal').click();await filter('pageId').selectOption('p');await filter('format').selectOption('cell');await filter('usage').selectOption('used');

@@ -22,5 +22,7 @@ def render_editor_script(source, version):
 def read_editor_script(static_dir, version):
     importer = (static_dir / 'drawio.js').read_text('utf-8')
     icons = (static_dir / 'software-icons.js').read_text('utf-8')
+    revisions = (static_dir / 'file-revisions.js').read_text('utf-8')
+    archive = (static_dir / 'project-zip.js').read_text('utf-8')
     editor = render_editor_script((static_dir / 'app.js').read_text('utf-8'), version)
-    return "'use strict';\n" + importer + '\n' + icons + '\n' + editor
+    return "'use strict';\n" + importer + '\n' + icons + '\n' + revisions + '\n' + archive + '\n' + editor

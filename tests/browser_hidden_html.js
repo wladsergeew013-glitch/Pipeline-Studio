@@ -1,0 +1,135 @@
+'use strict';
+const assert=require('node:assert/strict');
+const path=require('node:path');
+const {pathToFileURL}=require('node:url');
+const {playwright,launchOptions}=require('./browser_runtime');
+
+(async()=>{
+ const browser=await playwright.chromium.launch(launchOptions);
+ try{
+  const p=await browser.newPage({viewport:{width:1540,height:960}}),errors=[];
+  p.on('pageerror',e=>errors.push(e.message));
+  p.setDefaultTimeout(5000);
+  await p.goto(pathToFileURL(path.resolve(__dirname,'../Pipeline-Studio.html')).href);
+  await p.waitForSelector('#home-new');
+  await p.evaluate(async()=>{
+   const C=Studio.Core,pg=C.createPage('Маршрут'),detail=C.createPage('Разбор');
+   const block=(id,x,y,extra)=>({id,title:id,type:'block',x,y,w:180,h:80,materials:[],fill:'#e5f6ef',...extra});
+   pg.nodes=[block('sample',50,110,{canvasHidden:true}),block('start',350,110),block('finish',650,110),
+    block('legend',200,350,{type:'summaryTable',w:450,summaryRows:[C.summaryBlockRef(pg.id,'sample')],
+     table:{cells:[[{text:''},{text:''},{text:''}]],widths:[80,250,120],summaryLayout:{mode:'stack',columns:2,cards:[],filter:{source:'',column:-1,op:'contains',value:''},properties:['swatch','title','sameFill'],links:true}}})];
+   pg.edges=[{id:'one',source:'sample',target:'start',sourcePort:'right',targetPort:'left',arrow:true}];
+   pg.drawings=[{id:'square',type:'rect',points:[{x:100,y:260},{x:160,y:320}],color:'#486463',width:2,canvasHidden:true}];
+   detail.nodes=[block('step-2',120,50)];
+   await Studio.activateDocument({id:'demo',schemaVersion:6,format:'pipeline-studio',title:'Пример',materials:[],pages:[pg,detail],viewState:{compact:false}},{name:'demo.html'});
+  });
+  const locate=s=>p.locator(s),click=s=>locate(s).click();
+  const node=id=>'#nodes [data-node="'+id+'"]';
+  const count=()=>p.evaluate(()=>Studio.state.project.pages[0].nodes.at(-1).table.cells[0].at(-1).text);
+  assert.equal(await locate(node('sample')).count(),0);
+  assert.equal(await count(),'2');
+  await click('[data-action=visibility-menu]');
+  await click('#show-hidden');
+  await click('[data-action=visibility-menu]');
+  assert.equal(await locate(node('sample')+'.canvas-hidden').count(),1);
+  assert.equal(await locate('#ink [data-drawing=square]').count(),1);
+  assert.equal(await locate('#edges .edge[data-edge=one]').count(),1);
+  assert.equal(await p.evaluate(()=>Studio.state.history.length),0);
+  await p.evaluate(()=>Studio.preparePrint('visible',{tiles:false}));
+  assert.equal(await locate('.print-area [data-node=sample],.print-area [data-drawing=square]').count(),0);
+  await locate(node('sample')).click({button:'right'});
+  await click('[data-context=reveal-object]');
+  assert.equal(await count(),'2');
+  await p.evaluate(()=>Studio.undo());
+  assert.equal(await locate(node('sample')+'.canvas-hidden').count(),1);
+  await p.evaluate(()=>Studio.redo());
+  await p.evaluate(()=>{Studio.state.selected=new Set(['start','finish']);Studio.render();});
+  await locate(node('finish')).click({button:'right'});
+  await click('[data-context=hide-object]');
+  assert.equal(await count(),'0');
+  await click('[data-action=visibility-menu]');
+  await click('#show-hidden');
+  assert.equal(await locate(node('start')).count(),0);
+  await click('#locate-hidden');
+  assert.equal(await locate(node('start')+'.canvas-hidden').count(),1);
+  await click('[data-action=visibility-menu]');
+  assert.equal(await locate('#show-hidden').isChecked(),true);
+  await click('#reveal-sheet');
+  assert.equal(await count(),'2');
+  assert.equal(await locate(node('finish')).count(),1);
+  await click('[data-action=visibility-menu]');
+  console.log('PASS Temporary visibility, legend totals, edges, drawings, print, undo and multi-selection');
+  await p.evaluate(()=>Studio.registry('start'));
+  await click('#material-new-link');
+  await locate('#mat-html-input').setInputFiles({name:'Демо.html',mimeType:'text/html',buffer:Buffer.from(`
+    <!doctype html><button id="go">Дальше</button><script>
+    let isolated=false;try{parent.document.title}catch{isolated=true}
+    go.textContent=pipelinePreview.state||(isolated?'Начать':'Ошибка');
+    go.onclick=()=>{go.textContent='Готово';pipelinePreview.focus('step-2');pipelinePreview.save('Готово');};
+    </script>`)});
+  await click('#mat-save');
+  await p.waitForSelector('#registry-body');
+  await p.keyboard.press('Escape');
+  const saved=await p.evaluate(async()=>Studio.parseDocumentText(await Studio.buildDocumentHTML(await Studio.portableProject())));
+  assert.equal(saved.materials[0].kind,'html');
+  assert.ok(saved.materials[0].htmlSource.includes('</script>'));
+  assert.equal(saved.pages[0].nodes[1].materials[0],saved.materials[0].id);
+  await p.evaluate(doc=>Studio.activateDocument(doc,{name:'copy.html',readOnly:true}),saved);
+  assert.equal(await locate('iframe').count(),0);
+  const source=node('start')+' [data-material-action=preview]';
+  await click(source);
+  await click('[data-start-html]');
+  const frame=p.frameLocator('.html-workspace iframe');
+  assert.equal(await frame.locator('#go').innerText(),'Начать');
+  await frame.locator('#go').click();
+  await p.waitForSelector('.html-map-view .html-step[data-node=step-2]');
+  assert.equal(await locate('[data-map-mode]').innerText(),'Весь лист');
+  await click('[data-map-mode]');
+  assert.equal(await locate('[data-map-mode]').innerText(),'Текущий шаг');
+  const sheet=locate('[data-map-sheet]'),view=locate('.html-map-view');
+  await sheet.selectOption({label:'Маршрут'});
+  const camera=()=>view.locator(':scope > div').evaluate(el=>el.style.transform);
+  const original=await camera();
+  await click('[data-map-plus]');assert.notEqual(await camera(),original);
+  const zoomed=await camera(),box=await view.boundingBox();
+  await p.mouse.move(box.x+80,box.y+55);await p.mouse.down();
+  await p.mouse.move(box.x+115,box.y+95,{steps:4});await p.mouse.up();
+  assert.notEqual(await camera(),zoomed);
+  const moved=await camera();
+  await frame.locator('#go').click();await p.waitForTimeout(120);
+  assert.equal(await camera(),moved);
+  await click('[data-map-mode]');
+  assert.equal(await sheet.locator('option:checked').innerText(),'Разбор');
+  assert.equal(await p.evaluate(()=>Studio.state.pageIndex),0);
+  assert.equal(await frame.locator('#go').innerText(),'Готово');
+  console.log('PASS Independent sheet switching, magnification, pan and resuming demo focus');
+  const divider=locate('.html-divider'),map=locate('.html-map');
+  const drag=async(dx,dy)=>{
+   const r=await divider.boundingBox(),x=r.x+r.width/2,y=r.y+r.height/2;
+   await p.mouse.move(x,y);await p.mouse.down();await p.mouse.move(x+dx,y+dy,{steps:5});await p.mouse.up();
+  };
+  const before=await map.boundingBox();
+  await drag(130,0);
+  const after=await map.boundingBox();
+  assert.ok(Math.abs(after.width-before.width-130)<2);
+  await click('#html-split');
+  assert.ok(await map.isHidden()&&await divider.isHidden());
+  await click('#html-split');
+  assert.equal((await map.boundingBox()).width,after.width);
+  await divider.press('ArrowLeft');assert.ok((await map.boundingBox()).width<after.width);
+  await p.setViewportSize({width:800,height:780});
+  await p.waitForSelector('.html-divider[aria-orientation=horizontal]');
+  const small=await map.boundingBox();
+  await drag(0,65);assert.ok(Math.abs((await map.boundingBox()).height-small.height-65)<2);
+  assert.equal(await frame.locator('#go').innerText(),'Готово');
+  await frame.locator('#go').focus();
+  // The frame destroys itself on keydown. Avoid dispatching a keyup to the removed frame.
+  await frame.locator('#go').dispatchEvent('keydown',{key:'Escape',bubbles:true});
+  await p.waitForSelector('.html-workspace',{state:'detached'});
+  await click(source);
+  assert.equal(await frame.locator('#go').innerText(),'Готово');
+  assert.equal(await p.evaluate(()=>Studio.state.pageIndex),0);
+  assert.deepEqual(errors,[]);
+  console.log('PASS HTML source import, standalone round trip, isolation, adjacent diagram, focus and session');
+ }finally{await browser.close();}
+})().catch(err=>{console.error(err);process.exitCode=1;});

@@ -4,6 +4,29 @@ const block=(id,x,y,extra={})=>({id,title:id,type:'block',x,y,w:120,h:60,relativ
 const line=(id,source,target,extra={})=>({id,source,target,sourcePort:'right',targetPort:'left',arrow:true,label:'',...extra});
 const sheet=(nodes,edges=[])=>({id:'s',nodes,edges,buses:[],groups:[],drawings:[],collapseMode:'nodes',layoutOptions:{autoSpace:false}});
 const check=(title,fn)=>{fn();console.log('PASS',title)};
+check('Connection appearance is independent from endpoints, manual bends, caption content and direction',()=>{
+ const a=block('a',100,125),b=block('b',550,225);
+ const original=line('e','a','b',{sourcePortOffset:12,targetPortOffset:-5,style:'wire',label:'Своя подпись',
+  labelSegment:2,labelOffsetY:21,labelFill:'#fab321',labelRuns:[{start:0,end:4,style:{italic:true}}],
+  endDot:true,arrow:false,manualRoute:[{dx:24,dy:80}],parentRole:'target'});
+ const plain=line('sample','b','a');
+ const cleared=C.applyProperties(original,'edge',C.propertySnapshot(plain,'edge'));
+ for(const key of ['labelFill','labelRuns','endDot'])assert(!Object.hasOwn(cleared,key));
+ const styled=line('sample','b','a',{width:5,stroke:'#bb3355',dashed:true,linePattern:'dotted',label:'Очень длинная строка',
+  labelFill:'#acc1ff',labelRuns:[{start:0,end:18,style:{bold:true}}]});
+ const sample=C.propertySnapshot(styled,'edge');styled.labelRuns[0].style.bold=false;
+ const painted=C.applyProperties(original,'edge',sample);
+ assert.deepEqual(painted.labelRuns,[{start:0,end:original.label.length,style:{bold:true}}]);
+ for(const key of ['source','target','sourcePortOffset','targetPortOffset','style','label','labelSegment','labelOffsetY','manualRoute','parentRole']){
+  assert.deepEqual(cleared[key],original[key]);assert.deepEqual(painted[key],original[key]);
+ }
+ assert.deepEqual(C.applyProperties(original,'edge',C.propertySnapshot(styled,'edge','fill')),{...original,labelFill:styled.labelFill});
+ const pg=sheet([a,b],[painted]);C.validatePresentation({pages:[pg]});
+ painted.labelFill='transparent';C.validatePresentation({pages:[pg]});
+ for(const value of ['#fff','rgb(1,2,3)','url(#id)',false,12,['#ffffff']]){
+  painted.labelFill=value;assert.throws(()=>C.validatePresentation({pages:[pg]}),/фон подписи/);
+ }
+});
 check('Field pixel bounds, pinning and legacy fractional fallback',()=>{
  const n=block('a',0,0),pg=sheet([n]),project={pages:[pg]};
  n.textField=C.pixelFieldRect(n,{x:17,y:8,w:40,h:15,anchor:'se'});
@@ -209,6 +232,21 @@ check('Block summaries keep the selected columns, filters and stable links acros
  }
 });
 
+
+check('Stage summary follows direct comments on either end of a connector and refreshes after edits',()=>{
+ const stage=block('a',12,48,{title:'Этап 1.3\nСогласование'}),next=block('b',215,48);
+ const note=block('note',12,135,{type:'comment',title:'Статус Инициативы: На согласовании\nОтветственный: Руководитель\nСрок исполнения: 5 рабочих дней'});
+ const other=block('other',215,135,{type:'comment',title:'Статус: Передано\nСрок: 5 дней'});
+ const summaryLayout={mode:'stack',columns:2,cards:[],properties:['title','status','responsible','deadline'],links:true,
+  filter:{source:'',column:-1,op:'contains',value:''}};
+ const report=block('report',0,300,{type:'table',table:{...C.tableTemplate('empty'),summaryLayout},summaryRows:['a','b'].map(id=>C.summaryBlockRef('s',id))});
+ const pg=sheet([stage,next,note,other,report],[line('ab','a','b'),line('an','a','note'),line('ob','other','b')]);
+ const refresh=()=>{C.refreshReferences({pages:[pg]});return report.table.cells.map(row=>row.map(c=>c.text));};
+ assert.deepEqual(refresh(),[[stage.title,'На согласовании','Руководитель','5 рабочих дней'],['b','Передано','','5 дней']]);
+ note.title='Статус: Согласовано';pg.edges.pop();
+ assert.deepEqual(refresh(),[[stage.title,'Согласовано','',''],['b','','','']]);
+ C.validatePresentation({pages:[pg]});
+});
 
 check('Deleting a sheet preserves external materials and unlinks just the deleted targets',()=>{
  const html='<a data-open-material="node"><b>Подпись</b></a> <a data-open-material="web">Сайт</a>';
