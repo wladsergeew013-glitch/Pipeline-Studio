@@ -4,6 +4,45 @@ const block=(id,x,y,extra={})=>({id,title:id,type:'block',x,y,w:120,h:60,relativ
 const line=(id,source,target,extra={})=>({id,source,target,sourcePort:'right',targetPort:'left',arrow:true,label:'',...extra});
 const sheet=(nodes,edges=[])=>({id:'s',nodes,edges,buses:[],groups:[],drawings:[],collapseMode:'nodes',layoutOptions:{autoSpace:false}});
 const check=(title,fn)=>{fn();console.log('PASS',title)};
+check('Merge transfers only material references, retains destination settings and tracks server deletions',()=>{
+ const old='m.1',dest='m.2',html='<a data-open-material="m.1">m.1</a> <a data-open-material="m.10">Другой</a>';
+ const a=block('a',0,0,{materials:[old,dest],sourceLabels:[{id:old,tag:'Old'},{id:dest,tag:'Keep'}],html,
+  textFields:[{html}],icons:[{material:old}],imageMaterial:old});
+ const b=block('b',0,0,{materials:[old],sourceLabels:[{id:old,width:142}],table:{captionFields:[{html}],cells:[[
+  {material:old,materials:[dest,'other'],html,sourceOptions:{[old]:{title:'Old'},[dest]:{title:'Keep'}}},
+  {materials:[old],sourceOptions:{[old]:{display:'icon'}}},null]]}});
+ const data={pages:[sheet([a]),{...sheet([b]),id:'p2'}],materials:[
+  {id:old,kind:'image',version:6,baseVersion:4},{id:dest,kind:'image',version:2},
+  {id:'doc',kind:'document',previewMaterial:old},{id:'page',kind:'page'},{id:'other',kind:'image',previewMaterial:old}]};
+ const before=C.clone(data);
+ for(const to of [old,'page','doc','other','missing'])assert.throws(()=>C.mergeMaterials(data,old,to));
+ const merged=C.mergeMaterials(data,old,dest);
+ assert.deepEqual(data,before);
+ assert.deepEqual(merged.deletedMaterials,[{id:old,version:4}]);
+ assert.equal(merged.materials.length,4);assert.deepEqual(merged.materials[0],data.materials[1]);
+ assert.equal(merged.materials[1].previewMaterial,dest);
+ const [x,y]=merged.pages.map(pg=>pg.nodes[0]),[cell,other]=y.table.cells[0];
+ assert.deepEqual(x.materials,[dest]);assert.deepEqual(x.sourceLabels,[{id:dest,tag:'Keep'}]);
+ assert.equal(x.imageMaterial,dest);assert.equal(x.icons[0].material,dest);
+ assert.deepEqual(y.sourceLabels,[{id:dest,width:142}]);
+ for(const item of [x,x.textFields[0],y.table.captionFields[0],cell])assert.equal(item.html,html.replace(old,dest));
+ assert.equal(cell.material,dest);assert.deepEqual(cell.materials,['other']);
+ assert.deepEqual(cell.sourceOptions,{[dest]:{title:'Keep'}});
+ assert.deepEqual(other.sourceOptions,{[dest]:{display:'icon'}});
+});
+check('Only explicit decision outcomes get automatic colours, without overwriting manual styles',()=>{
+ const pg=sheet([block('q',0,0,{type:'decision'}),block('a',300,0),block('b',300,140),block('note',300,280,{type:'comment'})],
+  [line('y','q','a',{label:'Да'}),line('n','q','b',{decisionResult:'no'}),
+   line('ordinary','a','b',{label:'Да'}),line('note-edge','q','note',{label:'Нет'})]);
+ const scene=()=>C.display(pg,new Set(),false);
+ const colors=()=>scene().edges.map(e=>e.stroke);
+ assert.deepEqual(colors(),['#548350','#b85450',undefined,undefined]);
+ assert(!C.materializeLayout(pg,scene()).edges.some(e=>e.stroke));
+ pg.edges[0].label='Нет';pg.edges[1].stroke='#276def';
+ assert.deepEqual(colors().slice(0,2),['#b85450','#276def']);
+ pg.edges[0].decisionResult='custom';assert.equal(colors()[0],undefined);
+ delete pg.edges[0].decisionResult;pg.edges[0].label='Нет ответа';assert.equal(colors()[0],undefined);
+});
 check('Connection appearance is independent from endpoints, manual bends, caption content and direction',()=>{
  const a=block('a',100,125),b=block('b',550,225);
  const original=line('e','a','b',{sourcePortOffset:12,targetPortOffset:-5,style:'wire',label:'Своя подпись',

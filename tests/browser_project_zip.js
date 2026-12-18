@@ -90,6 +90,69 @@ const root=path.resolve(__dirname,'..'),url=file=>pathToFileURL(file).href;
    ' assert z.read("Копия/PDF/Пример.pdf")==b"%PDF-1.6"',
    ' assert len(z.namelist())==9'].join('\n'),copy]);
   assert.equal(await p.evaluate(()=>Studio.document.folderName||''),'');
+  // The library uses the same grants but must not rebind the originals.
+  // file:// cannot provision Chromium's origin-private file system.
+  await p.route('https://library.test/',route=>route.fulfill({path:path.join(folder,'Перенос.html'),contentType:'text/html'}));
+  await p.goto('https://library.test/');await p.waitForSelector('#stage');
+  await p.evaluate(()=>Studio.registry());
+  await click('#material-new-link');
+  await p.locator('#mat-file-input').setInputFiles({name:'Данные.txt',mimeType:'text/plain',buffer:Buffer.from('test')});
+  await p.selectOption('[data-library-mode]','custom');
+  await p.fill('[data-library-folder]','../Папка');await click('#mat-save');
+  assert.equal(await p.locator('[data-library-folder]:invalid').count(),1);
+  await p.fill('[data-library-folder]','Инструкции/Этап 1');await click('#mat-save');
+  await p.waitForSelector('#material-library');
+  await p.evaluate(()=>Studio.save());
+  const saved=await p.evaluate(()=>JSON.stringify(Studio.state.project));
+  assert.deepEqual(JSON.parse(saved).materials.at(-1).library,{mode:'custom',folder:'Инструкции/Этап 1'});
+  // Use Chromium's private file system so the test cannot write to a user folder.
+  await p.evaluate(()=>Object.defineProperty(window,'showDirectoryPicker',{value:()=>navigator.storage.getDirectory(),configurable:true}));
+  const writeOne=async()=>{
+   await click('#material-library');
+   await p.fill('#zip-name','Только файл');
+   await p.locator('.library-item input[type=checkbox]').evaluateAll(inputs=>inputs.slice(0,-1).forEach(i=>i.click()));
+   await click('#lib-write');
+  };
+  await writeOne();await p.waitForFunction(()=>!document.querySelector('#lib-write')||document.querySelector('#zip-status.warn'));
+  assert.equal(await p.locator('#zip-status.warn').allTextContents().then(x=>x.join('')),'');
+  await p.evaluate(()=>Studio.registry());await writeOne();
+  await p.waitForSelector('#zip-status.warn');
+  assert.match(await p.innerText('#zip-status'),/уже существует/);
+  assert.equal(await p.evaluate(async()=>{
+   let d=await navigator.storage.getDirectory();
+   for(const folder of ['Только файл','Инструкции','Этап 1'])d=await d.getDirectoryHandle(folder);
+   return (await (await d.getFileHandle('Данные.txt')).getFile()).text();
+  }),'test');
+  await p.keyboard.press('Escape');
+  await p.evaluate(()=>Object.defineProperty(window,'showDirectoryPicker',{value:undefined,configurable:true}));
+  await click('#material-library');
+  const dirs=p.locator('[data-lib-dir]');
+  assert.equal(await dirs.count(),6);
+  assert.equal(await dirs.last().inputValue(),'Инструкции/Этап 1');
+  await p.selectOption('#lib-layout','sheet');
+  assert.equal(await dirs.first().inputValue(),'Обзор');
+  assert.equal(await dirs.last().inputValue(),'Без привязки');
+  await p.selectOption('#lib-layout','saved');
+  const chooseLib=p.waitForEvent('filechooser');await click('#zip-root');await (await chooseLib).setFiles(folder);
+  await p.waitForSelector('#zip-folder-name:not(:empty)');
+  await p.fill('#zip-name','Витрина');
+  const library=p.waitForEvent('download');await click('#zip-create');
+  const archive=path.join(work,'library.zip');await (await library).saveAs(archive);
+  assert.equal(await p.evaluate(()=>JSON.stringify(Studio.state.project)),saved);
+  execFileSync(python,['-c',[
+   'from zipfile import ZipFile','import sys','with ZipFile(sys.argv[1]) as z:',
+   ' assert z.testzip() is None and len(z.namelist())==8',
+   ' assert z.read("Витрина/Инструкции/Этап 1/Данные.txt")==b"test"',
+   ' assert all(n.startswith("Витрина/") and ".." not in n.split("/") for n in z.namelist())',
+   ' z.extractall(sys.argv[2])'].join('\n'),archive,work]);
+  await p.goto(url(path.join(work,'Витрина','index.html')));
+  assert.equal(await p.locator('article').count(),6);
+  for(const href of await p.locator('article a').evaluateAll(nodes=>nodes.map(a=>a.href))){
+   assert(fs.existsSync(fileURLToPath(href)));
+  }
+  await p.fill('input','Этап 1');assert.equal(await p.locator('article:visible').count(),1);
+  await p.fill('input','Обзор');assert.equal(await p.locator('article:visible').count(),3);
+  console.log('PASS library import, relative paths, duplicate names, linked sheets, offline index and search');
   assert.deepEqual(errors,[]);
   console.log('PASS ZIP relocation, same-name sources, embedded data, missing originals, PDF previews, stable links and unchanged editor');
  }finally{await browser.close();}

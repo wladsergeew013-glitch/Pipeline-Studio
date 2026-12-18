@@ -47,6 +47,7 @@ if '--browser' in sys.argv:
     subprocess.run(['node',str(B/'tests/browser_v073.js')],cwd=B,check=True)
     subprocess.run(['node',str(B/'tests/browser_v074.js')],cwd=B,check=True)
     subprocess.run(['node',str(B/'tests/browser_source_labels.js')],cwd=B,check=True)
+    subprocess.run(['node',str(B/'tests/browser_material_merge.js')],cwd=B,check=True)
     subprocess.run(['node',str(B/'tests/browser_file_revisions.js')],cwd=B,check=True)
     subprocess.run(['node',str(B/'tests/browser_v075.js')],cwd=B,check=True)
     subprocess.run(['node',str(B/'tests/browser_v076.js')],cwd=B,check=True)

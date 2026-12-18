@@ -1445,11 +1445,16 @@ C.hyphenateRussian=text=>String(text||'').replace(/[А-Яа-яЁё]{4,}/g,word=>
 /* Source removal is a single undoable document operation. File contents stay intact. */
 (function(C){
  function unlinkHTML(html,ids){return typeof html==='string'?html.replace(/<a\b([^>]*)>([\s\S]*?)<\/a>/gi,(whole,attrs,text)=>{const m=attrs.match(/\bdata-open-material\s*=\s*(["'])(.*?)\1/i);return m&&ids.has(m[2])?text:whole;}):html;}
+ function forgetMaterials(out,removed,keys){
+  out.materials=out.materials.filter(m=>!keys.has(m.id));
+  out.deletedMaterials=[...(out.deletedMaterials||[]).filter(x=>!keys.has(x.id)),
+   ...removed.map(m=>({id:m.id,version:m.baseVersion??m.version??1}))];
+ }
  function removeMaterials(project,ids){
   const out=C.clone(project),removed=(out.materials||[]).filter(m=>ids.has(m.id));
   if(!removed.length)return out;
   const keys=new Set(removed.map(m=>m.id));
-  out.materials=out.materials.filter(m=>!keys.has(m.id));
+  forgetMaterials(out,removed,keys);
   for(const m of out.materials)if(keys.has(m.previewMaterial))delete m.previewMaterial;
   for(const pg of out.pages)for(const n of pg.nodes){
    if(keys.has(n.imageMaterial)||n.icons?.some(ic=>keys.has(ic.material)))throw new Error('Источник используется как изображение блока. Сначала замените изображение.');
@@ -1464,8 +1469,68 @@ C.hyphenateRussian=text=>String(text||'').replace(/[А-Яа-яЁё]{4,}/g,word=>
     if(cell.html)cell.html=unlinkHTML(cell.html,keys);
    }
   }
-  out.deletedMaterials=[...(out.deletedMaterials||[]).filter(x=>!keys.has(x.id)),
-   ...removed.map(m=>({id:m.id,version:m.baseVersion??m.version??1}))];
+  return out;
+ }
+ // Internal navigation is independent of files and URLs. Check the preview
+ // chain too: redirecting a preview to its consumer would create a cycle.
+ function materialMergePlan(project,from){
+  const records=new Map(project.materials.map(m=>[m.id,m]));
+  const external=m=>m&&!['page','node','cell','comment'].includes(m.kind)&&!m.url?.startsWith('data:page/id,');
+  if(!external(records.get(from)))throw Error('Выберите внешний источник');
+  const image=project.pages.some(pg=>pg.nodes.some(n=>n.imageMaterial===from||n.icons?.some(ic=>ic.material===from)));
+  const previews=project.materials.filter(m=>m.previewMaterial===from);
+  function reason(to){
+   const m=records.get(to);
+   if(from===to||!external(m))return 'Выберите другой внешний источник';
+   if(!/^[a-zA-Z0-9_.:-]{1,200}$/.test(to))return 'Не удалось проверить идентификатор источника';
+   if(image&&m.kind!=='image'&&!/\.(png|jpe?g|gif|webp|svg|ico)(?:[?#]|$)/i.test(m.filename||m.path||m.url||''))return 'Для изображения блока нужен графический файл';
+   const seen=new Set([from]);
+   for(let id=to;id;id=records.get(id)?.previewMaterial){
+    if(seen.has(id))return 'Возникнет круговая ссылка предпросмотра';
+    seen.add(id);
+   }
+   return '';
+  }
+  return {image,previews,reason};
+ }
+ function mergeMaterials(project,from,to){
+  const problem=materialMergePlan(project,from).reason(to);
+  if(problem)throw Error(problem);
+  const out=C.clone(project);
+  forgetMaterials(out,[out.materials.find(m=>m.id===from)],new Set([from]));
+  for(const m of out.materials)if(m.previewMaterial===from){
+   m.previewMaterial=to;m.version=(m.version||1)+1;
+  }
+  function rebind(item){
+   if(!item)return;
+   const single=item.material===from;
+   if(single)item.material=to;
+   if(item.materials?.includes(from)||single&&item.materials?.includes(to)){
+    const ids=item.materials.map(id=>id===from?to:id);
+    item.materials=[...new Set(ids.filter(id=>id!==item.material))];
+   }
+   if(item.sourceOptions&&Object.hasOwn(item.sourceOptions,from)){
+    if(!Object.hasOwn(item.sourceOptions,to))Object.defineProperty(item.sourceOptions,to,
+     {value:item.sourceOptions[from],enumerable:true,writable:true,configurable:true});
+    delete item.sourceOptions[from];
+   }
+   if(typeof item.html==='string')item.html=item.html.replace(
+    /(<a\b[^>]*?\sdata-open-material\s*=\s*)(["'])([a-zA-Z0-9_.:-]{1,200})\2/gi,
+    (match,prefix,q,id)=>id===from?prefix+q+to+q:match);
+  }
+  for(const pg of out.pages)for(const n of pg.nodes){
+   rebind(n);
+   if(n.imageMaterial===from)n.imageMaterial=to;
+   for(const icon of n.icons||[])if(icon.material===from)icon.material=to;
+   const label=n.sourceLabels?.find(x=>x.id===from);
+   if(label){
+    if(n.sourceLabels.some(x=>x.id===to))n.sourceLabels=n.sourceLabels.filter(x=>x.id!==from);
+    else label.id=to;
+   }
+   for(const field of n.textFields||[])rebind(field);
+   for(const field of n.table?.captionFields||[])rebind(field);
+   for(const row of n.table?.cells||[])for(const cell of row)rebind(cell);
+  }
   return out;
  }
  function removeMaterial(project,id){return removeMaterials(project,new Set([id]));}
@@ -1487,7 +1552,7 @@ C.hyphenateRussian=text=>String(text||'').replace(/[А-Яа-яЁё]{4,}/g,word=>
   }
   return out;
  }
- Object.assign(C,{removeMaterial,removeSheet,sheetLinkIds});
+ Object.assign(C,{removeMaterial,removeSheet,sheetLinkIds,materialMergePlan,mergeMaterials});
 })(globalThis.Core);
 
 /* 0.7.5: explicit ownership, scoped symmetry and mixed selection. */
@@ -2428,6 +2493,7 @@ Core.preflightTableChange=function(pg,id,table){
 // The editor and loader share these presentation limits.
 Core.presentationRanges={fontSize:[1,1000],width:[0,1000]};
 Core.decisionLabels=Object.freeze({yes:'Да',no:'Нет'});
+Core.decisionStrokes=Object.freeze({yes:'#548350',no:'#b85450'});
 Core.decisionResult=function(edge){
  if(edge.decisionResult==='custom')return null;
  if(Object.hasOwn(Core.decisionLabels,edge.decisionResult))return edge.decisionResult;
@@ -2901,6 +2967,17 @@ function canvasScene(pg,showHidden){
 {
  const display=Core.display,dragPlan=Core.dragPlan,normalize=Core.normalizeV6;
  Core.display=(pg,folds=new Set(),compact=true,folded=new Set(),options={})=>{
+  // Resolve only the displayed colour. A later change of outcome must
+  // recompute it, and saving the layout must not turn it into a manual style.
+  const nodes=new Map(pg.nodes.map(n=>[n.id,n]));
+  const styledBuses=new Set((pg.buses||[]).filter(b=>b.stroke).map(b=>b.id));
+  pg={...pg,edges:pg.edges.map(edge=>{
+   if(edge.stroke||styledBuses.has(edge.bus)||nodes.get(edge.source)?.type!=='decision')return edge;
+   const target=nodes.get(edge.target);
+   if(!target||target.type==='comment'||target.type==='note'&&!target.flowNode)return edge;
+   const stroke=Core.decisionStrokes[Core.decisionResult(edge)];
+   return stroke?{...edge,stroke}:edge;
+  })};
   const id=options.labelScope;
   // Include geometric contents before display splits disconnected components.
   // Never write these temporary members back to the editable sheet.

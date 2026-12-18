@@ -40,11 +40,11 @@ function newIntersection(previous,next){
  return `Изменение не выполнено. Запрещено пересечение «${option}». Настройте его в «Режимы → Пересечения».`;
 }
 function changeGeometry(fn){return change(fn,{checkIntersections:true})!==false;}
-function change(fn,{checkIntersections=false,refresh=render}={}){
+function change(fn,{checkIntersections=false,refresh=render,trackBlockEdits=true}={}){
  let conflict;
  if(S.readOnly)return;const before=historySnapshot(),view=S.project.viewState,hasView=Object.hasOwn(S.project,'viewState'),selection={pageIndex:S.pageIndex,selected:new Set(S.selected),selectedEdges:new Set(S.selectedEdges),selectedDrawings:new Set(S.selectedDrawings||[]),selectedBuses:new Set(S.selectedBuses||[]),selectedEdge:S.selectedEdge,selectedBus:S.selectedBus,selectedDrawing:S.selectedDrawing};
  try{fn();for(const pg of S.project.pages)C.ensureBlockNumbers(pg);
-  C.recordBlockEdits(before,S.project);
+  if(trackBlockEdits)C.recordBlockEdits(before,S.project);
   C.refreshReferences(S.project);syncFittedNodes(page(),before.pages.find(pg=>pg.id===page()?.id));
   if(constructionModes().resizeAxes)C.retainConnectionAxes(before.pages.find(pg=>pg.id===page()?.id),page());
   for(const pg of S.project.pages)syncSheetGeometry(pg);
@@ -1675,7 +1675,7 @@ function legacyTableEditor(node){
 function pickFiles(accept='',multiple=true){return new Promise(resolve=>{const input=document.createElement('input');input.type='file';input.accept=accept;input.multiple=multiple;input.style.display='none';document.body.append(input);input.onchange=()=>{resolve([...input.files]);input.remove();};input.oncancel=()=>{resolve([]);input.remove();};input.click();});}
 async function legacyUploadFile(file,replaceId,options={}){
  const ctx=operationContext();if(file.size>512*1024*1024)throw Error('Файл больше 512 МБ');toast('Загрузка: '+file.name,10000);let m;
- const apply=()=>{acceptServerReceipt(ctx.doc,m);if(DOC!==ctx.doc||S.server!==ctx.server||S.home)throw new DOMException('Контекст документа изменился','AbortError');const samePage=S.project.pages[S.pageIndex]?.id===ctx.page;delete m.projectRevision;if(options.title)m.title=options.title;checkpoint();const i=S.project.materials.findIndex(x=>x.id===m.id);if(i>=0)S.project.materials[i]=m;else S.project.materials.push(m);if(options.attachNodeId&&samePage){const n=page().nodes.find(n=>n.id===options.attachNodeId);if(n)n.materials=[...new Set([...n.materials,m.id])];}changed();renderTop();renderInspector();toast('Загружено: '+m.title+(options.attachNodeId&&!samePage?' · добавлено в реестр, страница изменилась':''));return m;};
+ const apply=()=>{acceptServerReceipt(ctx.doc,m);if(DOC!==ctx.doc||S.server!==ctx.server||S.home)throw new DOMException('Контекст документа изменился','AbortError');const samePage=S.project.pages[S.pageIndex]?.id===ctx.page;delete m.projectRevision;if(options.title)m.title=options.title;if(options.library)m.library=options.library;checkpoint();const i=S.project.materials.findIndex(x=>x.id===m.id);if(i>=0)S.project.materials[i]=m;else S.project.materials.push(m);if(options.attachNodeId&&samePage){const n=page().nodes.find(n=>n.id===options.attachNodeId);if(n)n.materials=[...new Set([...n.materials,m.id])];}changed();renderTop();renderInspector();toast('Загружено: '+m.title+(options.attachNodeId&&!samePage?' · добавлено в реестр, страница изменилась':''));return m;};
  if(S.server){await save();return serverMutation(ctx,async()=>{requireContext(ctx);m=await request('/api/upload',{method:'POST',headers:{'Content-Type':'application/octet-stream','X-File-Name':encodeURIComponent(file.name),'X-Project-Revision':String(S.project.revision),...(replaceId?{'X-Replace-Material':replaceId}:{})},body:file});return apply();});}
  else{const aid=guid();await dbPut('asset:'+aid,file);liveAssets.set(aid,URL.createObjectURL(file));const kind=file.type.startsWith('video/')?'video':file.type.startsWith('audio/')?'audio':file.type.startsWith('image/')?'image':file.type==='application/pdf'||/\.pdf$/i.test(file.name)?'pdf':'document';const prev=replaceId?mat(replaceId):null;m={id:replaceId||C.uid('material'),title:prev?.title||file.name,kind,asset:aid,filename:file.name,mime:file.type||'application/octet-stream',size:file.size,version:(prev?.version||0)+1,status:'Загружен'};}
 
@@ -2840,6 +2840,7 @@ async function uploadFile(file,replaceId,explicitPath=null,options={}){
  if(S.server)return legacyUploadFile(file,replaceId,options);
  const path=materialFilePath(file,explicitPath);if(!validRelative(path))throw Error('Некорректный путь к файлу');
  const prev=replaceId?mat(replaceId):null,m={id:replaceId||C.uid('material'),title:options.title||prev?.title||file.name,kind:inferKind(file),path,filename:file.name,mime:file.type||'application/octet-stream',size:file.size,version:(prev?.version||0)+1,status:'Внешний файл'};
+ if(options.library||prev?.library)m.library=options.library||prev.library;
  checkpoint();const idx=S.project.materials.findIndex(x=>x.id===m.id);if(idx>=0)S.project.materials[idx]=m;else S.project.materials.push(m);
  if(options.attachNodeId){const n=page().nodes.find(n=>n.id===options.attachNodeId);if(n)n.materials=[...new Set([...n.materials,m.id])];}
  DOC.sourceHandles?.delete(m.id);if(options.handle)DOC.sourceHandles?.set(m.id,options.handle);S.materialChecks.delete(m.id);DOC.sessionFiles.set(m.id,file);DOC.sessionFiles.delete(m.id+':preview');for(const key of [m.id,m.id+':preview']){if(DOC.urls.has(key))URL.revokeObjectURL(DOC.urls.get(key));DOC.urls.delete(key);}DOC.urls.set(m.id,URL.createObjectURL(file));changed();renderTop();renderInspector();
@@ -3976,6 +3977,7 @@ function registry(attachNodeId=null,view={}){
     </div>
     <button id="registry-stop" hidden>Остановить</button>
     <div class="registry-actions registry-command-row">
+     ${S.readOnly||attachNodeId?'':`<button id="material-library" title="Собрать библиотеку документов" aria-label="Собрать библиотеку">${uiIcon('folder')} <span>Библиотека</span></button>`}
      <button id="material-check"></button>
      ${S.readOnly?'':`<button id="material-new-link" class="primary" aria-label="Добавить источник" title="Выбрать файл или добавить ссылку">${uiIcon('addSource')} <span>Добавить источник</span></button>`}
     </div>
@@ -3992,9 +3994,12 @@ function registry(attachNodeId=null,view={}){
  context.registryView=state;context.onDispose=()=>audit?.controller.abort();
  const active=()=>lists[state.section];
  const isInternal=()=>state.section==='internal';
+ const library=$('#material-library',dialog);
+ if(library)library.onclick=()=>ProjectZip.open(true);
  scroller.onscroll=()=>active().scroll=scroller.scrollTop;
  function controls(){
   const internal=isInternal(),current=active();
+  if(library)library.hidden=internal;
   search.value=current.query||'';
   filters.innerHTML=registryFilter('format',internal?'Тип цели':'Формат',internal?'Все цели':'Все форматы',internal?registryInternalTypes:registryExternalTypes,current.format)
    +(internal?registryFilter('pageId','Лист назначения','Все листы',Object.fromEntries(S.project.pages.map(p=>[p.id,p.title])),current.pageId):
@@ -4024,7 +4029,7 @@ function registry(attachNodeId=null,view={}){
     <button data-mopen="${esc(m.id)}" title="${openLabel}" aria-label="${openLabel}">${uiIcon(internal&&!comment?'external':'preview')}</button>
     ${internal||m.kind==='html'?'':`<button data-material-id="${esc(m.id)}" data-material-action="external" title="Открыть оригинал отдельно" aria-label="Открыть отдельно">${uiIcon('external')}</button>`}
     <button data-material-id="${esc(m.id)}" data-material-action="location" title="Местоположение источника" aria-label="Местоположение">${uiIcon('folder')}</button>
-    ${S.readOnly?'':`${comment?'':`<button data-medit="${esc(m.id)}" title="Изменить источник" aria-label="Изменить источник">${uiIcon('edit')}</button>`}${internal?'':`<button data-mreplace="${esc(m.id)}" title="Заменить файл или адрес, сохранив привязки" aria-label="Заменить источник">${uiIcon('replace')}</button>`}<button class="material-delete" data-mdelete="${esc(m.id)}" title="Удалить источник" aria-label="Удалить источник">${uiIcon('trash')}</button>`}
+    ${S.readOnly?'':`${comment?'':`<button data-medit="${esc(m.id)}" title="Изменить источник" aria-label="Изменить источник">${uiIcon('edit')}</button>`}${internal?'':`<button data-mreplace="${esc(m.id)}" title="Заменить файл или адрес либо перенести привязки на источник из реестра" aria-label="Заменить источник">${uiIcon('replace')}</button>`}<button class="material-delete" data-mdelete="${esc(m.id)}" title="Удалить источник" aria-label="Удалить источник">${uiIcon('trash')}</button>`}
     ${attachNodeId?`<button class="primary" data-mattach="${esc(m.id)}" aria-label="Прикрепить" title="Прикрепить к блоку">${uiIcon('addSource')}</button>`:''}
    </div></td>
   </tr>`;
@@ -4049,7 +4054,7 @@ function registry(attachNodeId=null,view={}){
   $('#registry-summary').textContent=`Показано ${shown.length} из ${list.length}`+progress;
   $$('[data-mopen]',dialog).forEach(b=>b.onclick=caught(()=>openMaterial(b.dataset.mopen)));
   $$('[data-medit]',dialog).forEach(b=>b.onclick=()=>editMaterial(b.dataset.medit,attachNodeId));
-  $$('[data-mreplace]',dialog).forEach(b=>b.onclick=()=>editMaterial(b.dataset.mreplace,attachNodeId));
+  $$('[data-mreplace]',dialog).forEach(b=>b.onclick=()=>editMaterial(b.dataset.mreplace,attachNodeId,true));
   $$('[data-usage]',dialog).forEach(b=>b.onclick=()=>{const back=registryReturn();showUsage(b.dataset.usage);if(currentModal)currentModal.onDismiss=()=>restoreRegistry(back);});
   $$('[data-mdelete]',dialog).forEach(b=>b.onclick=()=>{const back=registryReturn();requestMaterialRemoval(b.dataset.mdelete,attachNodeId,back);if(currentModal!==context&&currentModal)currentModal.onDismiss=()=>restoreRegistry(back);});
   $$('[data-mattach]',dialog).forEach(b=>b.onclick=()=>{const n=page().nodes.find(n=>n.id===attachNodeId);closeModal();change(()=>{if(n&&!n.materials.includes(b.dataset.mattach))n.materials.push(b.dataset.mattach);});});
@@ -4082,19 +4087,90 @@ function registry(attachNodeId=null,view={}){
  });
  refresh();
 }
-function editMaterial(id,attachNodeId){
+function bindMaterialReplacement(dialog,source,back){
+ const ctx=operationContext(),uses=usage(source.id),plan=C.materialMergePlan(S.project,source.id);
+ const sheets=new Set(uses.map(u=>u.pageIndex)).size;
+ const candidates=S.project.materials.filter(m=>m!==source&&resourceSection(m)==='external');
+ const editor=$('.material-editor',dialog),save=$('#mat-save',dialog);
+ $('#mat-file-help',editor).textContent='Выберите новый файл, чтобы обновить все привязки этой записи.';
+ const describe=m=>`${fileIcon(m)}<span><strong>${esc(m.title||sourceFileName(m))}</strong><small>${esc(locationText(m))}</small></span>`;
+ editor.insertAdjacentHTML('beforebegin',`<div class="replacement-from">
+   ${describe(source)}<small>Листов · ${sheets}　Блоков · ${uses.length}${plan.previews.length?'　Предпросмотров · '+plan.previews.length:''}</small>
+  </div>
+  <div class="replacement-tabs" role="group" aria-label="Способ замены">
+   <button data-replace-mode="file" aria-pressed="true">${uiIcon('folder')} Новый файл или адрес</button>
+   <button data-replace-mode="existing" aria-pressed="false">${uiIcon('registry')} Из реестра</button>
+  </div>
+  <div class="replacement-existing" hidden>
+   <input type="search" id="replace-search" aria-label="Поиск по реестру" placeholder="Название, файл или адрес">
+   <div id="replace-list" role="radiogroup" aria-label="Выберите источник для привязок"></div>
+   <div id="replace-summary" role="status"></div>
+  </div>`);
+ save.insertAdjacentHTML('afterend','<button id="replace-merge" class="primary" hidden disabled>Объединить</button>');
+ const panel=$('.replacement-existing',dialog),list=$('#replace-list',panel),search=$('#replace-search',panel);
+ const summary=$('#replace-summary',panel),merge=$('#replace-merge',dialog);
+ const tabs=$$('[data-replace-mode]',dialog);
+ let choice=null;
+ function describeChoice(){
+  merge.disabled=!choice;
+  if(!choice){
+   summary.textContent=plan.image?'Этот источник используется как изображение. Выберите графический файл.':'Выберите источник, на который перейдут все привязки.';
+   return;
+  }
+  summary.innerHTML=`<strong>Перенести все привязки на «${esc(choice.title||sourceFileName(choice))}»?</strong>
+   <div>Старая запись исчезнет из реестра. Файлы на диске сохранятся. Для повторных привязок останется оформление выбранного источника.</div>`;
+ }
+ function draw(){
+  const q=search.value.trim().toLowerCase();
+  const matches=candidates.filter(m=>!q||[m.title,m.filename,locationText(m),m.path,m.nativePath].some(s=>s?.toLowerCase().includes(q)));
+  if(!matches.includes(choice))choice=null;
+  list.innerHTML=matches.map((m,i)=>{
+   const reason=plan.reason(m.id);
+   return `<label class="replacement-option">
+    <input type="radio" name="replace-target" data-merge-target="${esc(m.id)}" value="${i}" ${reason?'disabled':''} ${choice===m?'checked':''}>
+    ${describe(m)}${reason?`<small>${esc(reason)}</small>`:''}</label>`;
+  }).join('')||`<p>${candidates.length?'Ничего не найдено. Измените запрос.':'В реестре пока нет других внешних источников.'}</p>`;
+  list.onchange=e=>{choice=matches[+e.target.value];describeChoice();};
+  describeChoice();
+ }
+ search.oninput=draw;
+ for(const tab of tabs)tab.onclick=()=>{
+  const existing=tab.dataset.replaceMode==='existing';
+  for(const item of tabs)item.setAttribute('aria-pressed',String(item===tab));
+  editor.hidden=save.hidden=existing;panel.hidden=merge.hidden=!existing;
+  if(existing){draw();search.focus();}
+ };
+ merge.onclick=caught(()=>{
+  if(!choice||!contextCurrent(ctx)||S.readOnly||!dialog.isConnected||mat(source.id)!==source||mat(choice.id)!==choice)return;
+  // Global remapping is one document edit. It must not fork linked blocks.
+  const updated=C.mergeMaterials(S.project,source.id,choice.id);
+  change(()=>{S.project=updated;},{trackBlockEdits:false});
+  for(const key of [source.id,source.id+':preview']){
+   if(DOC.urls.has(key))URL.revokeObjectURL(DOC.urls.get(key));
+   DOC.urls.delete(key);DOC.sourceHandles?.delete(key);DOC.sessionFiles.delete(key);
+  }
+  for(const m of [source,choice,...plan.previews])S.materialChecks.delete(m.id);
+  closeModal();restoreRegistry(back);
+  toast('Привязки перенесены на «'+choice.title+'». Отменить можно на холсте по Ctrl+Z.',6000);
+ });
+}
+function editMaterial(id,attachNodeId,replacing=false){
  if(S.readOnly)return;
  const parent=registryReturn();
  const returnToSection=section=>registry(attachNodeId,{...parent,section});
  if(id&&findMaterial(id)?.kind==='cell'){const m=findMaterial(id);inputDialog('Название ссылки на ячейку','Название',m.title,value=>{change(()=>{m.title=value;m.version=(m.version||1)+1;});registry(attachNodeId,parent||{});});currentModal.onDismiss=()=>restoreRegistry(parent);return;}
  const m=id?mat(id):{title:'',kind:'link'};if(!m)return;
  let source=['page','node'].includes(m.kind)?'internal':m.path||m.nativePath||m.asset||m.kind==='html'?'local':m.url?'url':'local',pending=null;
- modal(id?'Изменить источник':'Новый источник',`<div class="stack material-editor"><div class="material-source-choice" role="group" aria-label="Как добавить источник"><button data-source-choice="local">${uiIcon('folder')}<span>Выбрать файл<small>Название, тип и путь — автоматически</small></span></button><button data-source-choice="url">${uiIcon('external')}<span>Добавить ссылку<small>Адрес и ваше название</small></span></button></div><div id="mat-file" class="stack"><div class="row wrap"><button id="mat-file-pick" class="primary">${uiIcon('folder')} Выбрать файл</button>${DOC.root||DOC.files.size?'<button id="mat-file-folder">Из подключённой папки</button>':''}<button type="button" id="mat-html-pick">Встроить HTML…</button><input id="mat-html-input" type="file" accept=".htm,.html" hidden><input id="mat-file-input" type="file" hidden></div><div id="mat-folder" hidden><input id="mat-folder-search" placeholder="Найти файл в папке…"><div id="mat-folder-list" class="folder-files"></div></div><div id="mat-file-info" class="material-file-info" hidden><div id="mat-file-name" class="material-file-name"></div><dl><dt>Тип</dt><dd id="mat-file-kind"></dd><dt>Путь</dt><dd id="mat-file-path"></dd></dl></div><small id="mat-file-help" class="muted">Сначала выберите файл. Его свойства заполнятся автоматически.</small></div><div id="mat-link" class="stack" hidden><div class="row material-link-choice" role="group" aria-label="Куда ведёт ссылка"><button data-link-choice="url">Внешний адрес</button><button data-link-choice="internal">Внутри документа</button></div><div id="mat-external">${field('Адрес ссылки','mat-url',m.url&&!m.url.startsWith('data:')?m.url:'','url')}</div><div id="mat-internal" hidden>${internalSelectorHTML('mat',m)}</div></div><div id="mat-title-wrap" hidden>${field('Название','mat-title',m.title&&!m.title.startsWith('data:')?m.title:'')}</div></div>`,`<button id="mat-save" class="primary">${id?'Сохранить':'Добавить источник'}</button>`,true);
- const dialog=$('.modal');dialog.classList.add('material-editor-dialog');bindInternalSelector('mat',m);currentModal.onDismiss=()=>restoreRegistry(parent);
+ modal(replacing?'Заменить источник':id?'Изменить источник':'Новый источник',`<div class="stack material-editor"><div class="material-source-choice" role="group" aria-label="Как добавить источник"><button data-source-choice="local">${uiIcon('folder')}<span>Выбрать файл<small>Название, тип и путь — автоматически</small></span></button><button data-source-choice="url">${uiIcon('external')}<span>Добавить ссылку<small>Адрес и ваше название</small></span></button></div><div id="mat-file" class="stack"><div class="row wrap"><button id="mat-file-pick" class="primary">${uiIcon('folder')} Выбрать файл</button>${DOC.root||DOC.files.size?'<button id="mat-file-folder">Из подключённой папки</button>':''}<button type="button" id="mat-html-pick">Встроить HTML…</button><input id="mat-html-input" type="file" accept=".htm,.html" hidden><input id="mat-file-input" type="file" hidden></div><div id="mat-folder" hidden><input id="mat-folder-search" placeholder="Найти файл в папке…"><div id="mat-folder-list" class="folder-files"></div></div><div id="mat-file-info" class="material-file-info" hidden><div id="mat-file-name" class="material-file-name"></div><dl><dt>Тип</dt><dd id="mat-file-kind"></dd><dt>Путь</dt><dd id="mat-file-path"></dd></dl></div><small id="mat-file-help" class="muted">Сначала выберите файл. Его свойства заполнятся автоматически.</small></div><div id="mat-link" class="stack" hidden><div class="row material-link-choice" role="group" aria-label="Куда ведёт ссылка"><button data-link-choice="url">Внешний адрес</button><button data-link-choice="internal">Внутри документа</button></div><div id="mat-external">${field('Адрес ссылки','mat-url',m.url&&!m.url.startsWith('data:')?m.url:'','url')}</div><div id="mat-internal" hidden>${internalSelectorHTML('mat',m)}</div></div><div id="mat-title-wrap" hidden>${field('Название','mat-title',m.title&&!m.title.startsWith('data:')?m.title:'')}</div></div>`,`<button id="mat-save" class="primary">${id?'Сохранить':'Добавить источник'}</button>`,true);
+ const dialog=$('.modal');dialog.classList.add('material-editor-dialog');bindInternalSelector('mat',m);
+ $('#mat-file').insertAdjacentHTML('beforeend',ProjectZip.folderChoice(m));
+ const libraryValue=ProjectZip.folderInput(dialog,m,attachNodeId);
+ if(replacing)bindMaterialReplacement(dialog,m,parent);
+ currentModal.onDismiss=()=>restoreRegistry(parent);
  const current=()=>dialog.isConnected;
  const describeFile=(item)=>{const labels={doc:'Word',slides:'Презентация',sheet:'Excel',archive:'Архив',file:'Файл'};$('#mat-file-name').innerHTML=fileIcon(item)+`<strong>${esc(item.filename||sourceFileName(item))}</strong>`;$('#mat-file-kind').textContent=labels[fileType(item)]||typeName[item.kind]||'Файл';$('#mat-file-path').textContent=item.kind==='html'?'Внутри схемы':item.nativePath||item.path||'Файл в хранилище';};
  const show=()=>{
-  const local=source==='local',ready=!!(pending||id&&(m.path||m.nativePath||m.asset||m.kind==='html'));$('#mat-file').hidden=!local;$('#mat-link').hidden=local;$('#mat-internal').hidden=source!=='internal';$('#mat-external').hidden=source!=='url';$('#mat-title-wrap').hidden=local&&!ready;$('#mat-file-info').hidden=!ready;$('#mat-save').disabled=local&&!ready;
+  const local=source==='local',ready=!!(pending||id&&(m.path||m.nativePath||m.asset||m.kind==='html'));$('#mat-file').hidden=!local;$('#mat-link').hidden=local;$('#mat-internal').hidden=source!=='internal';$('#mat-external').hidden=source!=='url';$('#mat-title-wrap').hidden=local&&!ready;$('#mat-file-info').hidden=!ready;$('.library-choice',dialog).hidden=!ready;$('#mat-save').disabled=local&&!ready;
   $$('[data-source-choice]',dialog).forEach(b=>b.setAttribute('aria-pressed',String(local?b.dataset.sourceChoice==='local':b.dataset.sourceChoice==='url')));$$('[data-link-choice]',dialog).forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.linkChoice===source)));
  };if(id&&(m.path||m.nativePath||m.asset||m.kind==='html'))describeFile(m);
  const selectFile=(file,path=null,handle=null)=>{if(!current())return;pending={file,path:materialFilePath(file,path),handle};$('#mat-title').value=file.name;describeFile({filename:file.name,path:pending.path,kind:inferKind(file)});$('#mat-folder').hidden=true;$('#mat-file-help').textContent=S.server?'Файл будет загружен при добавлении источника.':path||DOC.files.has(pending.path)?'Путь сохранится автоматически. Файл остаётся в подключённой папке.':'Файл доступен сейчас. Для повторного открытия документа подключите папку с этим файлом.';show();};
@@ -4122,6 +4198,8 @@ function editMaterial(id,attachNodeId){
  show();
  $('#mat-save').onclick=caught(async()=>{
   const title=$('#mat-title').value.trim();
+  const library=source==='local'?libraryValue():null;
+  if(source==='local'&&!library)return;
   let data,preserve=false;
   if(source==='local'&&pending?.html){
    const file=pending.html,save=$('#mat-save');save.disabled=true;
@@ -4133,13 +4211,13 @@ function editMaterial(id,attachNodeId){
    }finally{if(current())show();}
   }
   else if(source==='local'&&pending){const save=$('#mat-save');save.disabled=true;try{
-   if(pending.native){const info=pending.native,mid=id||C.uid('material'),item={id:mid,title:title||info.filename,kind:inferMaterialKind(info.filename),path:info.path,filename:info.filename,size:info.size,mime:info.mime,nativePath:info.nativePath,nativeOpenURL:info.openURL||location.origin+'/open-original?path='+encodeURIComponent(info.nativePath)+'&key='+encodeURIComponent(info.openKey),version:(m.version||0)+1};change(()=>{const index=S.project.materials.findIndex(m=>m.id===mid);if(index<0)S.project.materials.push(item);else S.project.materials[index]=item;if(attachNodeId){const node=page().nodes.find(n=>n.id===attachNodeId);if(node)node.materials=[...new Set([...node.materials,mid])];}});S.materialChecks.delete(mid);DOC.sessionFiles.delete(mid);DOC.sourceHandles?.delete(mid);for(const key of [mid,mid+':preview']){if(DOC.urls.has(key))URL.revokeObjectURL(DOC.urls.get(key));DOC.urls.delete(key);}}
-   else await uploadFile(pending.file,id,pending.path,{title:title||pending.file.name,attachNodeId,handle:pending.handle});
+   if(pending.native){const info=pending.native,mid=id||C.uid('material'),item={id:mid,library,title:title||info.filename,kind:inferMaterialKind(info.filename),path:info.path,filename:info.filename,size:info.size,mime:info.mime,nativePath:info.nativePath,nativeOpenURL:info.openURL||location.origin+'/open-original?path='+encodeURIComponent(info.nativePath)+'&key='+encodeURIComponent(info.openKey),version:(m.version||0)+1};change(()=>{const index=S.project.materials.findIndex(m=>m.id===mid);if(index<0)S.project.materials.push(item);else S.project.materials[index]=item;if(attachNodeId){const node=page().nodes.find(n=>n.id===attachNodeId);if(node)node.materials=[...new Set([...node.materials,mid])];}});S.materialChecks.delete(mid);DOC.sessionFiles.delete(mid);DOC.sourceHandles?.delete(mid);for(const key of [mid,mid+':preview']){if(DOC.urls.has(key))URL.revokeObjectURL(DOC.urls.get(key));DOC.urls.delete(key);}}
+   else await uploadFile(pending.file,id,pending.path,{title:title||pending.file.name,attachNodeId,library,handle:pending.handle});
   }catch(e){if(current())save.disabled=false;throw e;}if(current()){closeModal();returnToSection('external');renderScene();}return;}
   else if(source==='local'){if(!id||!(m.path||m.nativePath||m.asset||m.kind==='html'))return;data={...m,title:title||sourceFileName(m)};preserve=true;}
   else if(source==='internal'){data=internalSelection('mat');if(title)data.title=title;}
   else{const url=httpURL($('#mat-url').value.trim());if(!url)return toast('Нужен HTTP / HTTPS-адрес');if(!title)return toast('Введите название');preserve=!!id&&url===httpURL(m.url);data=preserve?{...m,title}:{title,url,kind:inferMaterialKind(url)};}
-  const mid=id||C.uid('m');closeModal();change(()=>{const target=id?m:{id:mid};S.materialChecks.delete(mid);if(!preserve){DOC.sourceHandles?.delete(mid);for(const key of ['path','url','target','htmlSource','asset','filename','mime','size','nativePath','nativeOpenURL','previewNativePath','previewAsset','previewPath','previewURL','previewMaterial','startAt','embed'])delete target[key];DOC.sessionFiles.delete(mid);DOC.sessionFiles.delete(mid+':preview');for(const key of [mid,mid+':preview']){if(DOC.urls.has(key))URL.revokeObjectURL(DOC.urls.get(key));DOC.urls.delete(key);}}Object.assign(target,data,{id:mid,version:(m.version||0)+1});if(!id)S.project.materials.push(target);if(attachNodeId){const n=page().nodes.find(n=>n.id===attachNodeId);if(n)n.materials=[...new Set([...n.materials,mid])];}});returnToSection(resourceSection(data));
+  const mid=id||C.uid('m');closeModal();change(()=>{const target=id?m:{id:mid};S.materialChecks.delete(mid);if(!preserve){DOC.sourceHandles?.delete(mid);for(const key of ['path','url','target','htmlSource','asset','filename','mime','size','nativePath','nativeOpenURL','previewNativePath','previewAsset','previewPath','previewURL','previewMaterial','startAt','embed'])delete target[key];DOC.sessionFiles.delete(mid);DOC.sessionFiles.delete(mid+':preview');for(const key of [mid,mid+':preview']){if(DOC.urls.has(key))URL.revokeObjectURL(DOC.urls.get(key));DOC.urls.delete(key);}}if(library)target.library=library;else delete target.library;Object.assign(target,data,{id:mid,version:(m.version||0)+1});if(!id)S.project.materials.push(target);if(attachNodeId){const n=page().nodes.find(n=>n.id===attachNodeId);if(n)n.materials=[...new Set([...n.materials,mid])];}});returnToSection(resourceSection(data));
  });
 }
 
@@ -5383,8 +5461,10 @@ async function folderMaterialPicker(attachNodeId=null,replaceId=null){
  if(DOC.root&&await DOC.root.queryPermission({mode:'read'})!=='granted'&&await DOC.root.requestPermission({mode:'read'})!=='granted')throw Error('Доступ к папке не предоставлен');
  const list=DOC.root?await folderEntries(DOC.root):[...DOC.files].map(([path,file])=>({path,file}));const chosen=new Set();
  modal(replaceId?'Перепривязать к файлу в папке':'Добавить материалы из папки',`<div class="stack"><input id="folder-file-search" placeholder="Название файла или подпапки…"><small>Файлов: ${list.length}. Здесь выбирается точный путь от корневой папки документа. Файлы не копируются.</small><div id="folder-file-list" class="folder-files"></div></div>`,`<small id="folder-selection-count">Выбрано: 0</small><span class="spacer"></span><button id="folder-files-add" class="primary" disabled>${replaceId?'Перепривязать':'Добавить'}</button>`);
+ $('#folder-file-list').insertAdjacentHTML('beforebegin',ProjectZip.folderChoice(replaceId?mat(replaceId):{}));
+ const libraryValue=ProjectZip.folderInput($('.modal'),replaceId?mat(replaceId):null,attachNodeId);
  function draw(q=''){const filtered=list.map((x,i)=>({...x,index:i})).filter(x=>x.path.toLowerCase().includes(q.toLowerCase()));$('#folder-file-list').innerHTML=filtered.slice(0,800).map(x=>`<label class="folder-file"><input type="${replaceId?'radio':'checkbox'}" name="folder-file" data-folder-file="${x.index}" ${chosen.has(x.index)?'checked':''}><span>${esc(x.path)}</span></label>`).join('')+(filtered.length>800?'<p class="muted">Показаны первые 800. Уточните поиск.</p>':'');$$('[data-folder-file]').forEach(input=>input.onchange=()=>{if(replaceId)chosen.clear();if(input.checked)chosen.add(+input.dataset.folderFile);else chosen.delete(+input.dataset.folderFile);$('#folder-selection-count').textContent='Выбрано: '+chosen.size;$('#folder-files-add').disabled=!chosen.size;});}
- $('#folder-file-search').oninput=e=>draw(e.target.value);$('#folder-files-add').onclick=caught(async()=>{const indices=[...chosen];if(!indices.length)return;const ids=[];for(const i of indices){const item=list[i],file=item.file||await item.handle.getFile(),existing=!replaceId&&S.project.materials.find(m=>m.path===item.path);ids.push(existing?existing.id:(await uploadFile(file,replaceId,item.path)).id);}if(attachNodeId)change(()=>{const n=page().nodes.find(n=>n.id===attachNodeId);if(n)n.materials=[...new Set([...n.materials,...ids])];});registry(attachNodeId);renderScene();});draw();
+ $('#folder-file-search').oninput=e=>draw(e.target.value);$('#folder-files-add').onclick=caught(async()=>{const indices=[...chosen],library=libraryValue();if(!indices.length||!library)return;const ids=[];for(const i of indices){const item=list[i],file=item.file||await item.handle.getFile(),existing=!replaceId&&S.project.materials.find(m=>m.path===item.path);ids.push(existing?existing.id:(await uploadFile(file,replaceId,item.path,{library})).id);}if(attachNodeId)change(()=>{const n=page().nodes.find(n=>n.id===attachNodeId);if(n)n.materials=[...new Set([...n.materials,...ids])];});registry(attachNodeId);renderScene();});draw();
 }
 function arrangeButtons(){return `<div class="arrange-panel"><small>Выравнивание выделенных блоков</small><div class="grid2">${[['left','По левому краю','⇤'],['right','По правому краю','⇥'],['center','Центры по X','↔'],['middle','Центры по Y','↕'],['top','По верхнему краю','⤒'],['bottom','По нижнему краю','⤓']].map(([id,title,icon])=>button('arrange-'+id,title,icon+' '+title)).join('')}</div><small>Равные промежутки между блоками</small><div class="grid2">${button('arrange-horizontal','Равные горизонтальные промежутки','По горизонтали')}${button('arrange-vertical','Равные вертикальные промежутки','По вертикали')}</div><small>Уплотнённый вид фиксируется для ручного размещения. Заблокированные блоки не перемещаются.</small></div>`;}
 function v4RouteInspector(edge){if(edge.bus)return '<div class="notice">Связь входит в гребёнку. Настройте общую линию ниже; для независимого маршрута сначала разделите гребёнку.</div>';return legacyRouteInspector(edge);}
@@ -11366,7 +11446,7 @@ function bulkInspector079(){
  const panel=$('#inspector'),allItems=selectionItems(),cats=[...new Set(allItems.map(i=>i.kind==='node'?i.obj.type:i.kind))];if(allItems.some(i=>i.kind==='node')&&cats.length>1)cats.push('node');if(S.selectionCategory!=='all'&&!cats.includes(S.selectionCategory))S.selectionCategory='all';
  const items=allItems.filter(matchesCategory),kinds=new Set(items.map(i=>i.kind)),types=new Set(items.map(i=>i.obj.type)),kind=kinds.size===1?[...kinds][0]:null,same=kind&&types.size<=1;
  const value=({kind,obj:o},key)=>{
-  if(key==='color')return (kind==='drawing'?o.color:o.stroke)||(kind==='node'?'#9aa8bf':'#96a3ba');
+  if(key==='color')return (kind==='drawing'?o.color:o.stroke)||(kind==='edge'&&S.display?.edges.find(e=>e.id===o.id)?.stroke)||(kind==='node'?'#9aa8bf':'#96a3ba');
   if(key==='textColor')return o.color||'#18283f';
   if(key==='tableAutoSize')return !!o.table?.autoSize;
   if(key==='tableWordWrap')return o.table?.wordWrap||'words';
