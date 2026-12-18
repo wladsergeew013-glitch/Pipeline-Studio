@@ -23,6 +23,10 @@ const root=path.resolve(__dirname,'..'),url=file=>pathToFileURL(file).href;
     {id:'missing',kind:'document',title:'Документ',path:'План.docx'}
    ];
    await Studio.activateDocument({id:'zip-doc',schemaVersion:6,format:'pipeline-studio',title:'Перенос',pages:[page],materials,viewState:{compact:false},portableAssets:{'old.png':'data:image/png;base64,QUJD'}},{name:'Перенос.html'});
+   Studio.state.project.glossary=[
+    {id:'found',name:'Входящие',short:'Материалы',definition:'Документы',sources:[{material:'a'}]},
+    {id:'absent',name:'Материал',definition:'Отсутствует',sources:[]}
+   ];
    Studio.document.sessionFiles.set('a',new File(['A'],'Форма.docx'));
    Studio.document.sessionFiles.set('b',new File(['B'],'форма.docx'));
    Studio.document.files.set('PDF/Пример.pdf',new File(['%PDF-1.6'],'Пример.pdf'));
@@ -56,6 +60,8 @@ const root=path.resolve(__dirname,'..'),url=file=>pathToFileURL(file).href;
   for(const name of ['Перенос.html','Перенос — просмотр.html']){
    await p.goto(url(path.join(folder,name)));await p.waitForSelector('#stage');
    const doc=await p.evaluate(()=>Studio.state.project),m=id=>doc.materials.find(t=>t.id===id);
+   assert.deepEqual(doc.glossary.map(t=>t.id),['found']);
+   assert.equal(doc.glossary[0].sources[0].material,'a');
    assert.equal(read(m('a').path),'A');assert.equal(read(m('b').path),'B');
    assert.equal(read(m('old').path),'ABC');assert.equal(read(m('missing').path),'DOC');
    assert.equal(read(m('a').previewPath),'%PDF-1.6');

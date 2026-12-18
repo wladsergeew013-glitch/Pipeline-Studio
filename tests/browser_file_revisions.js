@@ -8,7 +8,7 @@ const project={format:'pipeline-studio',schemaVersion:6,id:'revision-check',titl
  materials:[{id:'one',title:'Описание',kind:'document',path:'Рядом.txt',filename:'Рядом.txt'}]};
 (async()=>{
  const root=await fs.mkdtemp(path.join(os.tmpdir(),'studio-revisions-')),dir=path.join(root,'Рабочие файлы');
- const real=process.env.STUDIO_REVISION_FIXTURE;
+ const real=desktop&&process.env.STUDIO_REVISION_FIXTURE;
  await fs.mkdir(dir);
  const file=path.join(dir,real?'Схема РГ 19.html':'Заявка.html'),copies=path.join(dir,'Ревизии',path.basename(file));
  const copy=path.join(root,'Отдельный проект.html');
@@ -16,6 +16,10 @@ const project={format:'pipeline-studio',schemaVersion:6,id:'revision-check',titl
  else await fs.writeFile(file,'<!DOCTYPE html><script id="pipeline-document" type="application/json">'+JSON.stringify(project)+'</script>');
  await fs.writeFile(path.join(dir,'Рядом.txt'),'Данные');
  const original=await fs.readFile(file,'utf8');
+ // A portable export starts with no history. A project folder can already
+ // contain snapshots that must survive creating and restoring a revision.
+ let previous=[];
+ if(real)try{previous=await fs.readdir(copies)}catch(e){if(e.code!=='ENOENT')throw e}
  const browser=desktop?await launchTestDesktop(path.join(root,'profile'),{args:[file]}):await playwright.chromium.launch(launchOptions);
  let p;const errors=[];
  try{
@@ -54,7 +58,7 @@ const project={format:'pipeline-studio',schemaVersion:6,id:'revision-check',titl
   await click('#revisions-tab');await entry.click();
   await el('#revision-copy').waitFor();
   const length=await all.count();
-  if(real)assert.equal(length,3);
+  assert.equal(length,previous.length+1);
   if(desktop){
    if(process.env.STUDIO_REVISION_SHOT)await desktopScreenshot(browser,el('.modal'),process.env.STUDIO_REVISION_SHOT);
    await browser.evaluate(({dialog},target)=>{dialog.showSaveDialog=async()=>({filePath:target,canceled:false});},file);
@@ -70,6 +74,21 @@ const project={format:'pipeline-studio',schemaVersion:6,id:'revision-check',titl
   assert.notEqual(result.id,await p.evaluate(()=>Studio.state.project.id));
   assert.equal(result.pages[0].nodes[0].title,'Первая правка');
   if(!real)assert.equal(result.materials[0].path,desktop?'Рабочие файлы/Рядом.txt':'Рядом.txt');
+  else{
+   const sources=await p.evaluate(()=>Studio.state.project.materials);
+   assert.equal(result.materials.length,sources.length);
+   for(const source of sources){
+    const saved=result.materials.find(m=>m.id===source.id);
+    assert.ok(saved);
+    if(source.target)assert.deepEqual(saved.target,source.target);
+    if(source.htmlSource)assert.ok(saved.htmlSource===source.htmlSource);
+    for(const key of ['path','previewPath']){
+     if(!source[key]||path.isAbsolute(source[key]))continue;
+     assert.ok(saved[key]&&!path.isAbsolute(saved[key]));
+     assert.equal(path.resolve(root,saved[key]),path.resolve(dir,source[key]));
+    }
+   }
+  }
   assert.equal(await read(),'Вторая правка');
   await click('#revision-restore');
   await p.waitForFunction(()=>Studio.state.project.pages[0].nodes[0].title==='Первая правка'&&!Studio.state.saving);
@@ -81,6 +100,7 @@ const project={format:'pipeline-studio',schemaVersion:6,id:'revision-check',titl
   assert.equal(await all.count(),length+1);
   if(desktop){
    const files=await fs.readdir(copies);assert.equal(files.length,length+1);
+   for(const name of previous)assert.ok(files.includes(name));
    const target=files.find(key=>key.endsWith(' До проверки.json'));
    const raw=await fs.readFile(path.join(copies,target),'utf8');
    assert(!raw.includes(root));assert.equal(JSON.parse(raw).pages[0].nodes[0].title,'Первая правка');

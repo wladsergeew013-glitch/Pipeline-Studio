@@ -51,7 +51,12 @@ const doc=(nodes,edges=[])=>({id:'test',schemaVersion:6,format:'pipeline-studio'
   }));
   assert.equal(offsets.length,8);assert(offsets.every(r=>Math.abs(r-50)<1));
   await p.evaluate(()=>Studio.action('project-feature-settings'));
-  await p.locator('#project-ui-font').fill('16');await p.locator('#project-block-font').fill('21');
+  assert.equal(await p.locator('#project-ui-font').count(),0);
+  await p.locator('#project-block-font').fill('21');
+  await p.click('#program-settings');await p.fill('#program-ui-font','16');await p.keyboard.press('Tab');
+  await p.keyboard.press('Escape');
+  assert.equal(await p.inputValue('#project-block-font'),'21');
+  assert.equal(await p.evaluate(()=>document.documentElement.style.getPropertyValue('--ui-font')),'16px');
   await setColor('#sheet-background','#f1f1f1');await p.locator('#apply-project-features').click();
   assert.equal(await p.locator('#stage').evaluate(el=>getComputedStyle(el).backgroundColor),'rgb(241, 241, 241)');
   await p.locator('[data-top-tool=block]').click();assert.equal(await p.evaluate(()=>Studio.state.placement.node.fontSize),21);

@@ -116,6 +116,8 @@ function samplePDF(){
   const word=path.join(author,'preview-only.docx');fs.writeFileSync(word,'synthetic Word source');
   await p.evaluate(async({word,preview})=>{Studio.change(()=>Studio.state.project.materials.push({id:'native-preview-only',title:'Native Word preview',kind:'document',nativePath:word,previewNativePath:preview,version:1}));await Studio.openMaterial('native-preview-only')},{word,preview});
   check('R17 packaged Word viewer opens the real PDF when only previewNativePath is present',await p.locator('.modal iframe').getAttribute('src')===pathToFileURL(preview).href&&await p.evaluate(async()=>{const rows=await Studio.checkAllMaterials({network:false});return rows.filter(r=>r.id==='native-preview-only').length===2&&rows.filter(r=>r.id==='native-preview-only').every(r=>r.state==='ok')}));
+  const payload=await p.evaluate(async url=>Array.from(await STUDIO_DESKTOP.call('read-pdf',{url})),pathToFileURL(preview).href);
+  check('The PDF fragment picker receives the complete preview including the header',Buffer.from(payload).equals(fs.readFileSync(preview)));
   await p.locator('.modal [data-close]').first().click();
   await p.evaluate(async()=>{Studio.change(()=>Studio.state.project.materials.find(m=>m.id==='native-preview-only').nativePath+='-missing.docx');await Studio.openMaterial('native-preview-only')});
   check('N15 packaged viewer keeps a valid PDF preview when its original is missing',await p.locator('.modal iframe').getAttribute('src')===pathToFileURL(preview).href&&(await p.locator('.modal-content').innerText()).includes('Оригинал недоступен'));

@@ -331,6 +331,7 @@ h2{font-size:16px;background:#ebf2fc;padding:11px 15px;margin:0}article{display:
    <small>Папки можно изменить для этой сборки. Вложенность задайте через /.</small>
   </div>`:'';
   const direct=library&&window.isSecureContext&&typeof window.showDirectoryPicker==='function';
+  const glossary=!library&&snapshot.glossary?.length?StudioTerms.used(snapshot):null;
   const body=modal(library?'Собрать библиотеку':'Экспорт проекта в ZIP',`
    <div class="zip-project">
     <label class="field">${library?'Название библиотеки':'Название архива и папки'}<input id="zip-name" value="${esc(filename(library?'Библиотека — '+snapshot.title:snapshot.title))}"></label>
@@ -338,6 +339,7 @@ h2{font-size:16px;background:#ebf2fc;padding:11px 15px;margin:0}article{display:
     <div><strong>Схема для редактирования и просмотра</strong>
     <p>Оригиналов в реестре — ${jobs.length-previews}. Предпросмотров — ${previews}. Локальные файлы будут доступны по относительным путям.</p>
     ${links?'<p>Веб-ссылки сохранятся адресами. Для них потребуется интернет.</p>':''}</div>`}
+    ${glossary?`<label class="geometry-check"><input id="zip-used-terms" type="checkbox" checked> Только используемые термины и сокращения · ${glossary.length} из ${snapshot.glossary.length}</label>`:''}
     <div class="zip-folder"><div class="row wrap"><button id="zip-root">${uiIcon('folderAdd')} Выбрать папку проекта…</button><span id="zip-folder-name"></span></div>
     <p class="muted" id="zip-help">Если браузер не может прочитать файлы, выберите папку, где лежит схема. Файлы из других мест можно указать отдельно.</p>
     <label hidden id="zip-extras-label"><input type="checkbox" id="zip-extras"> Включить также остальные файлы выбранной папки и её подпапок</label></div>
@@ -438,6 +440,11 @@ h2{font-size:16px;background:#ebf2fc;padding:11px 15px;margin:0}article{display:
     const parent=toDisk?await showDirectoryPicker({id:'studio-library',mode:'readwrite'}):null;
     if(!active())return;
     const p=C.clone(snapshot),failed=[];
+    if(glossary&&$('#zip-used-terms',body).checked){
+     p.glossary=glossary;
+     const ids=new Set(glossary.map(t=>t.id));
+     for(const pg of p.pages)for(const n of pg.nodes)if(n.pdfTargets)n.pdfTargets=n.pdfTargets.filter(v=>!v.term||ids.has(v.term));
+    }
     const tasks=sources(p).map((t,i)=>({...t,original:jobs[i]})).filter(t=>!library||ids.has(t.m.id));
     for(const [i,t] of tasks.entries()){
      if(!active())return;

@@ -96,7 +96,7 @@ const FileRevisions=(()=>{
  }
  function panel(){
   return `<nav class="project-switch" aria-label="Настройки проекта">
-   <button id="options-tab" aria-pressed="true">Общие</button>
+   <button id="options-tab" aria-pressed="true">Проект</button>
    <button id="revisions-tab" aria-pressed="false">Ревизии</button>
   </nav>
   <div class="file-revisions" hidden>

@@ -9,6 +9,33 @@ function portablePath(from,to){
  if(path.isAbsolute(relative)||(!windows&&relative.includes('\\')))return '';
  return relative.split(path.sep).join('/');
 }
+// Keep the file picker grant and the editor's atomic write queue. Only the
+// two editable fields in an existing checklist may change through this route.
+async function updateChecklist(file,{digest:expected,values}){
+ const limit=5*1024*1024;
+ const current=async()=>{
+  const stat=await fsp.stat(file);
+  if(!stat.isFile()||stat.size>limit)throw Error('Чек-лист недоступен или превышает 5 МБ.');
+  const bytes=await fsp.readFile(file);
+  if(digest(bytes)!==expected)throw Error('Файл изменился. Скачайте копию со своими отметками и заново откройте чек-лист.');
+  return bytes.toString('utf8');
+ };
+ const source=await current();
+ const match=/<script type="application\/json" id="data">([\s\S]*?)<[/]script>/.exec(source);
+ if(!match||!source.includes('pipeline.acceptance.')||source.includes('id="pipeline-document"'))throw Error('Нужен HTML чек-листа Studio.');
+ const tasks=JSON.parse(match[1]);
+ if(!Array.isArray(tasks)||!Array.isArray(values)||tasks.length!==values.length)throw Error('Изменился состав проверок.');
+ tasks.forEach((t,i)=>{
+  const v=values[i];
+  if(!Array.isArray(v)||!['done','todo','partial','redo'].includes(v[0])||typeof v[1]!=='string'||typeof t?.title!=='string')throw Error('Некорректная отметка.');
+  [t.status,t.note]=v;
+ });
+ const data=JSON.stringify(tasks).replaceAll('<','\\u003c');
+ const next=source.replace(match[0],()=>match[0].replace(match[1],()=>data));
+ if(Buffer.byteLength(next)>limit)throw Error('Чек-лист превышает 5 МБ.');
+ await writeAtomic(file,next,current);
+ return {digest:digest(Buffer.from(next))};
+}
 async function writeAtomic(file,text,beforeReplace){
  const temp=path.join(path.dirname(file),'.pipeline-studio-'+crypto.randomUUID()+'.tmp');
  const previous=windows?null:await fsp.stat(file).catch(error=>{
@@ -141,6 +168,11 @@ class FileBridge {
   if(route==='file-revisions'){
    if(!this.grants.has(key(p))||!/\.html?$/i.test(p))throw Error('Сначала откройте HTML проекта');
    return fileRevisions(p,data);
+  }
+  if(route==='save-checklist'){
+   if(!this.grants.has(key(p))||!/\.html?$/i.test(p))throw Error('Сначала выберите HTML чек-листа.');
+   const run=()=>updateChecklist(p,data);
+   const job=this.saveQueue.then(run,run);this.saveQueue=job.catch(()=>{});return job;
   }
   if(route==='save'){
    const run=async()=>{

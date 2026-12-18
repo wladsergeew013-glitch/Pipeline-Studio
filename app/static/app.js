@@ -261,7 +261,7 @@ async function legacyOnAppClick(e){
   const pp=e.target.closest('[data-page]');if(pp)return visitSheet(Number(pp.dataset.page));
   const ge=e.target.closest('[data-edit-group]');if(ge)return groupEditor(ge.dataset.editGroup);const tg=e.target.closest('[data-toggle-group]');if(tg)return toggleGroup(tg.dataset.toggleGroup);
   const focus=e.target.closest('[data-focus]');if(focus)return focusNode(focus.dataset.focus);
-  const om=e.target.closest('[data-open-material]');if(om)return openMaterial(om.dataset.openMaterial);
+  const om=e.target.closest('[data-open-material]');if(om)return openMaterial(om.dataset.openMaterial,null,PdfFragments.owner(om));
   const detach=e.target.closest('[data-detach]');if(detach){if(selected()?.editLocked)return;change(()=>selected().materials=selected().materials.filter(id=>id!==detach.dataset.detach));return;}
   const badge=e.target.closest('[data-node-material]');if(badge){e.stopPropagation();const n=S.display.nodes.find(n=>n.id===badge.dataset.nodeMaterial);if(n)showNodeMaterials(n,badge.dataset.kind);return;}
   const a=e.target.closest('[data-action]');if(a)return await action(a.dataset.action);
@@ -1018,7 +1018,7 @@ function bindTextInsert(text,pendingPages,preview,runs,getLinks,putLinks){
 }
 function textSurfaceMarkup(id,title,value){
  return `<div class="block-text-input">
-  <div class="text-view-scroll"><div id="${id}" class="draft-input" contenteditable="true" role="textbox" aria-multiline="true" aria-label="${esc(title)}" spellcheck="true">${esc(value)}</div></div>
+  <div class="text-view-scroll"><div id="${id}" class="draft-input" contenteditable="true" role="textbox" aria-multiline="true" aria-label="${esc(title)}" spellcheck="false">${esc(value)}</div></div>
   <div class="text-view-zoom" role="group" aria-label="Масштаб ввода">
    <span>Масштаб текста</span>
    <button type="button" data-text-zoom="out" title="Отдалить текст" aria-label="Отдалить текст">${uiIcon('zoomOut')}</button>
@@ -1697,7 +1697,7 @@ function legacyEditMaterial(id,attachNodeId){
  $('#mat-save').onclick=()=>{const title=$('#mat-title').value.trim(),url=$('#mat-url').value.trim(),kind=$('#mat-kind').value,startAt=Math.max(0,Number($('#mat-time').value)||0),embed=$('#mat-embed').checked;if(!title)return toast('Введите название');if(url&&!/^(https?:\/\/|data:page\/id,)/i.test(url))return toast('Разрешены только HTTP / HTTPS и внутренние страницы');if(!url&&!m.asset)return toast('Введите адрес или загрузите файл');closeModal();change(()=>{if(id){Object.assign(m,{title,kind,url,startAt,embed,version:(m.version||1)+1});if(url){delete m.asset;delete m.previewAsset;}}else{const mid=C.uid('material');S.project.materials.push({id:mid,title,kind,url,startAt,embed,version:1,status:'Не проверено'});if(attachNodeId){const n=page().nodes.find(n=>n.id===attachNodeId);if(n)n.materials.push(mid);}}});registry(attachNodeId);};
 }
 function showUsage(id){
- const m=findMaterial(id),uses=usage(id);
+ const m=findMaterial(id),uses=usage(id),terms=StudioTerms.references(id);
  const column=index=>{
   let s='';
   for(let n=index+1;n;n=Math.floor((n-1)/26))s=String.fromCharCode(65+(n-1)%26)+s;
@@ -1724,14 +1724,21 @@ function showUsage(id){
  modal('Где используется материал',`<div class="usage-source">
   <button id="usage-return" title="К материалам" aria-label="К материалам">${uiIcon('undo')}<span>К материалам</span></button>
   <strong title="${esc(m.title)}&#10;${esc(locationText(m))}">${esc(m.title)}</strong>
-  <span class="usage-count">Листов · ${groups.size}　Блоков · ${uses.length}</span></div>
+  <span class="usage-count">Листов · ${groups.size}　Блоков · ${uses.length}${terms.length?'　Терминов · '+terms.length:''}</span></div>
   <div class="usage-targets">${[...groups.values()].map(indices=>{
    const first=targets[indices[0]];
    return `<section><h3>${uiIcon('pages')} ${esc(first.page)}</h3>${indices.map(i=>{
     const t=targets[i];
     return `<button data-usage-target="${i}" data-go-page="${t.pageIndex}" data-go-node="${esc(t.id)}" title="Перейти к объекту на листе «${esc(t.page)}»"><span class="usage-number">${t.number?'№'+esc(t.number):'—'}</span><span class="usage-title">${esc(t.title)}</span><small>${esc(t.where)}</small>${uiIcon('external')}</button>`;
    }).join('')}</section>`;
-  }).join('')||'<p class="registry-empty">В текущей схеме привязок нет.</p>'}</div>`);
+  }).join('')||(terms.length?'':'<p class="registry-empty">В текущей схеме привязок нет.</p>')}
+  ${terms.length?`<section><h3>${uiIcon('dictionary')} Глоссарий</h3>
+   ${terms.map((t,i)=>`<button data-usage-term="${i}"><span class="usage-number">${uiIcon('dictionary')}</span><span class="usage-title">${esc(t.short?t.short+' · '+t.name:t.name)}</span><small>Определение</small>${uiIcon('chevronRight')}</button>`).join('')}</section>`:''}</div>`);
+ for(const button of $$('[data-usage-term]'))button.onclick=()=>{
+  const back=currentModal.onDismiss;
+  StudioTerms.details(terms[button.dataset.usageTerm]);
+  currentModal.onDismiss=()=>{showUsage(id);currentModal.onDismiss=back};
+ };
  $('.modal').classList.add('usage-dialog');
  $('#usage-return').onclick=dismissModal;
  for(const button of $$('[data-usage-target]'))button.onclick=()=>{
@@ -2135,9 +2142,26 @@ function setUIScale(percent){
  root.toggleAttribute('data-scaled-ui',value!==100);
  return value;
 }
+function applyInterfaceFont(legacy){
+ let size;
+ try{size=Number(localStorage.getItem('pipeline-studio:ui-font'))}catch{}
+ size=Math.max(10,Math.min(22,size||Number(legacy)||13));
+ document.documentElement.style.setProperty('--ui-font',size+'px');
+ document.documentElement.style.setProperty('--ui-ratio',size/13);
+ document.documentElement.toggleAttribute('data-font-size',size!==13);
+ return size;
+}
 function interfaceSettings(){
  const current=Math.round(Number(document.documentElement.style.getPropertyValue('--ui-scale')||1)*100);
- modal('Настройки интерфейса',`<p>Pipeline Studio · версия ${RELEASE}</p><div class="ui-scale-picker"><label for="ui-scale">Масштаб интерфейса</label><output id="ui-scale-value" for="ui-scale">${current}%</output><input id="ui-scale" type="range" min="80" max="130" step="5" value="${current}"><button type="button" id="ui-scale-reset">${uiIcon('undo')} Сбросить</button></div>`,'',true,'interface-settings');
+ modal('Настройки программы',`<p>Pipeline Studio · версия ${RELEASE}</p><div class="ui-scale-picker"><label for="ui-scale">Масштаб интерфейса</label><output id="ui-scale-value" for="ui-scale">${current}%</output><input id="ui-scale" type="range" min="80" max="130" step="5" value="${current}"><button type="button" id="ui-scale-reset">${uiIcon('undo')} Сбросить</button></div>`,'',true,'interface-settings');
+ $('.ui-scale-picker').insertAdjacentHTML('afterend',`<label class="field program-font">Шрифт интерфейса, px<input id="program-ui-font" type="number" min="10" max="22" value="${applyInterfaceFont(S.project?.settings?.uiFontSize)}"></label><small>Масштаб и шрифт интерфейса действуют во всех проектах на этом устройстве.</small>`);
+ const font=$('#program-ui-font');
+ font.onchange=()=>{
+  if(!font.value||!font.reportValidity())return;
+  try{localStorage.setItem('pipeline-studio:ui-font',font.value)}catch{toast('Не удалось сохранить настройку.')}
+  applyInterfaceFont();
+ };
+ StudioProofreading.settings($('.program-font + small'));
  const slider=$('#ui-scale'),output=$('#ui-scale-value');
  const apply=value=>{
   const dialog=slider.closest('.modal-floating'),position=dialog?.getBoundingClientRect();
@@ -2642,7 +2666,8 @@ async function home(){
  recentDocuments=await updateRecents(null,null,await recentHandleAliases());const legacy=await dbGet('project');
  if(openToken!==documentOpenVersion)return;
  $('#app').classList.remove('read-only','reader-layout');
- $('#app').innerHTML=`<header class="home-header"><div class="brand"><span class="logo">⌁</span><strong>Pipeline Studio <span class="version-tag">${RELEASE}</span></strong></div><div class="row"><button id="home-settings" type="button" class="ui-command" title="Настройки интерфейса" aria-label="Настройки интерфейса">${uiIcon('settings')}<span class="command-caption">Интерфейс</span></button>${desktopAvailable()?`<button id="home-office-settings" type="button" class="ui-command" title="Просмотр офисных файлов" aria-label="Просмотр офисных файлов">${uiIcon('preview')}<span class="command-caption">Офисные файлы</span></button>`:''}</div></header><main class="home-main"><section class="home-intro"><div class="caps">ВАШИ ПРОЦЕССЫ. ВАШИ ФАЙЛЫ.</div><h1>С чего начнём?</h1><p>Studio — отдельно. Документы и материалы — в ваших папках.<br>Откройте пайплайн для редактирования или создайте новый.</p><div class="home-actions"><button id="home-new" class="primary"><span>＋</span><strong>Новый документ</strong><small>Чистый холст</small></button><button id="home-open"><span>▱</span><strong>Открыть схему</strong><small>HTML, JSON или draw.io (.drawio, .xml)</small></button></div></section>${recentSectionHTML(legacy)}<section class="home-notes"><div><strong>Редактирование</strong><p>Открыть документ → изменить → сохранить HTML. Автокопия в браузере не заменяет файл на диске.</p></div><div><strong>Просмотр</strong><p>Коллеги открывают HTML документа. Видео и PDF загружаются из папок по ссылкам, а не упаковываются в HTML.</p></div></section></main>`;
+ StudioProofreading.enable(false);StudioTerms.sync(true);applyInterfaceFont();
+ $('#app').innerHTML=`<header class="home-header"><div class="brand"><span class="logo">⌁</span><strong>Pipeline Studio <span class="version-tag">${RELEASE}</span></strong></div><div class="row"><button id="home-settings" type="button" class="ui-command" title="Настройки программы" aria-label="Настройки программы">${uiIcon('settings')}<span class="command-caption">Интерфейс</span></button>${desktopAvailable()?`<button id="home-office-settings" type="button" class="ui-command" title="Просмотр офисных файлов" aria-label="Просмотр офисных файлов">${uiIcon('preview')}<span class="command-caption">Офисные файлы</span></button>`:''}</div></header><main class="home-main"><section class="home-intro"><div class="caps">ВАШИ ПРОЦЕССЫ. ВАШИ ФАЙЛЫ.</div><h1>С чего начнём?</h1><p>Studio — отдельно. Документы и материалы — в ваших папках.<br>Откройте пайплайн для редактирования или создайте новый.</p><div class="home-actions"><button id="home-new" class="primary"><span>＋</span><strong>Новый документ</strong><small>Чистый холст</small></button><button id="home-open"><span>▱</span><strong>Открыть схему</strong><small>HTML, JSON или draw.io (.drawio, .xml)</small></button></div></section>${recentSectionHTML(legacy)}<section class="home-notes"><div><strong>Редактирование</strong><p>Открыть документ → изменить → сохранить HTML. Автокопия в браузере не заменяет файл на диске.</p></div><div><strong>Просмотр</strong><p>Коллеги открывают HTML документа. Видео и PDF загружаются из папок по ссылкам, а не упаковываются в HTML.</p></div></section></main>`;
  $('#home-new').onclick=()=>inputDialog('Новый документ','Название','Новый процесс',caught(async title=>{const p={format:'pipeline-studio',schemaVersion:3,id:C.uid('project'),title,revision:0,materials:[],pages:[C.createPage('Основной процесс')],settings:{autoBus:true}};await activateDocument(p);S.fileDirty=true;updateStatus();}));
  $('#home-open').onclick=()=>openDocumentPicker().catch(e=>toast(e.message));
  $('#home-settings').onclick=interfaceSettings;
@@ -2939,10 +2964,7 @@ function v3RenderShell(){
  }
 }
 function render(){if(S.home||!S.project||!$('#stage'))return;
- const size=Math.max(10,Math.min(22,Number(S.project.settings?.uiFontSize)||13));
- document.documentElement.style.setProperty('--ui-font',size+'px');
- document.documentElement.style.setProperty('--ui-ratio',size/13);
- document.documentElement.toggleAttribute('data-font-size',size!==13);
+ applyInterfaceFont(S.project.settings?.uiFontSize);
  $('#stage').style.backgroundColor=page().background||'';
  legacyRender();applyPanelState();renderInspection();}
 function applyPanelState(){const w=$('.workspace');if(!w)return;w.classList.toggle('hide-left',S.leftHidden);w.classList.toggle('hide-right',S.rightHidden);}
@@ -2981,6 +3003,8 @@ function editablePorts(n,current){
 function portDescription(n,p){if(p.colId)return `${portLabels[p.side]} · столбец ${n.table.colIds.indexOf(p.colId)+1}`;if(p.rowId){const r=n.table?.rowIds.indexOf(p.rowId);return `${portLabels[p.side]} · строка ${(r??0)+1}`;}return (portLabels[p.side]||p.side)+(n.table?' · вся таблица':' · блок');}
 function renderScene(){
  if(S.home||!S.project||!$('#nodes'))return;
+ StudioProofreading.enable(!S.readOnly&&S.visibility.proofreading);
+ StudioTerms.sync();
  if(offsetPick&&(!page().edges.includes(offsetPick.edge)||S.selectedEdge!==offsetPick.edge.id))endOffsetPick();
  const pg=page(),moving=S.dragMovement;
  const blockPreview=moving?.page===pg&&moving.version===S.editVersion?moving.preview:null;
@@ -3315,13 +3339,15 @@ function closeCanvasMenu(restoreFocus=false){
  if(restoreFocus)restore?.();
  return true;
 }
-function openCanvasMenu(id,html,x,y,restore){
+function openCanvasMenu(id,html,x,y,restore,unknownWord){
  closeCanvasMenu();
  const el=document.createElement('div');el.id=id;el.className='canvas-context';el.innerHTML=html;document.body.append(el);
+ if(unknownWord?.word)StudioTerms.commands(el,unknownWord.word);
+ if(unknownWord?.proof)StudioProofreading.addActions(el,unknownWord.proof);
  const position=()=>{const {width,height}=el.getBoundingClientRect(),scale=Number(getComputedStyle(el).zoom)||1;el.style.left=Math.max(8,Math.min(x,innerWidth-width-8))/scale+'px';el.style.top=Math.max(8,Math.min(y,innerHeight-height-8))/scale+'px';};
  position();
  const outside=event=>{if(!el.contains(event.target)&&!canvasMenu?.anchor?.contains(event.target)&&!event.target.closest('[data-table-class-picker]'))closeCanvasMenu();};
- canvasMenu={el,outside,restore};document.addEventListener('pointerdown',outside,true);
+ canvasMenu={el,outside,restore,position};document.addEventListener('pointerdown',outside,true);
  return el;
 }
 const canvasCommandIcons={
@@ -3654,6 +3680,27 @@ function similarChoices(kind,source){
  }
  return choices;
 }
+function contextSubmenu(menu,entry,popup){
+ entry.setAttribute('aria-expanded','false');
+ entry.setAttribute('aria-haspopup','true');
+ popup.classList.add('canvas-context','context-submenu');
+ popup.hidden=true;menu.append(popup);
+ const hide=()=>{
+  for(const panel of $$('.context-submenu',menu))panel.hidden=true;
+  for(const b of $$('[data-category]',menu))b.setAttribute('aria-expanded','false');
+ };
+ const position=()=>{
+  const rect=menu.getBoundingClientRect(),target=entry.getBoundingClientRect(),{width,height}=popup.getBoundingClientRect(),z=Number(getComputedStyle(menu).zoom)||1;
+  const left=rect.right+width+12<innerWidth?rect.right+4:rect.left-width-4;
+  popup.style.left=Math.max(6,Math.min(innerWidth-width-6,left))/z+'px';
+  popup.style.top=Math.max(6,Math.min(innerHeight-height-6,target.top-4))/z+'px';
+ };
+ const open=()=>{hide();popup.hidden=false;entry.setAttribute('aria-expanded','true');position()};
+ entry.onclick=()=>popup.hidden?open():hide();
+ entry.onkeydown=e=>{if(e.key==='ArrowRight'){e.preventDefault();open();$('button:not(:disabled)',popup)?.focus()}};
+ popup.onkeydown=e=>{if(e.key==='ArrowLeft'){e.preventDefault();hide();entry.focus()}};
+ return position;
+}
 function groupContextMenu(menu,x,y){
  const groups=[
   ['similar','Выбрать похожие','marquee',['select-type','select-color','select-stroke']],
@@ -3661,29 +3708,15 @@ function groupContextMenu(menu,x,y){
   ['table','Данные таблицы','table',['table-rename','table-row-role','table-row-class','table-col-class','table-import','table-export','cell-symbol']],
   ['options','Дополнительно','settings',['enable-collapse','lock','unlock','align-menu','node-symbol','label-auto-size']]
  ];
- const hide=()=>{
-  for(const popup of $$('.context-submenu',menu))popup.hidden=true;
-  for(const b of $$('[data-category]',menu))b.setAttribute('aria-expanded','false');
- };
  for(const [key,title,icon,keys] of groups){
   const items=keys.map(id=>$('[data-context="'+id+'"]',menu)).filter(Boolean);
   if(!items.length||items.length===1&&key==='options')continue;
   const entry=document.createElement('button');
   entry.className='context-command';entry.dataset.category=key;
   entry.innerHTML=uiIcon(icon)+'<span>'+title+'</span>'+uiIcon('chevronDown');
-  entry.setAttribute('aria-expanded','false');entry.setAttribute('aria-haspopup','true');
-  const popup=document.createElement('div');popup.className='canvas-context context-submenu';popup.hidden=true;
-  items[0].before(entry);popup.append(...items);menu.append(popup);
-  const open=()=>{
-   hide();popup.hidden=false;entry.setAttribute('aria-expanded','true');
-   const rect=menu.getBoundingClientRect(),target=entry.getBoundingClientRect(),{width,height}=popup.getBoundingClientRect(),z=Number(getComputedStyle(menu).zoom)||1;
-   const left=rect.right+width+12<innerWidth?rect.right+4:rect.left-width-4;
-   popup.style.left=Math.max(6,Math.min(innerWidth-width-6,left))/z+'px';
-   popup.style.top=Math.max(6,Math.min(innerHeight-height-6,target.top-4))/z+'px';
-  };
-  entry.onclick=()=>popup.hidden?open():hide();
-  entry.onkeydown=e=>{if(e.key==='ArrowRight'){e.preventDefault();open();items[0].focus();}};
-  popup.onkeydown=e=>{if(e.key==='ArrowLeft'){e.preventDefault();hide();entry.focus();}};
+  const popup=document.createElement('div');
+  items[0].before(entry);popup.append(...items);
+  contextSubmenu(menu,entry,popup);
  }
  const {width,height}=menu.getBoundingClientRect(),z=Number(getComputedStyle(menu).zoom)||1;
  menu.style.left=Math.max(8,Math.min(x,innerWidth-width-8))/z+'px';
@@ -3746,7 +3779,7 @@ function selectionActions(selection){
  if(!S.readOnly)add('delete','Удалить выделение','trash',deleteSelectionV075);
  return commands;
 }
-function selectionContextMenu(e){
+function selectionContextMenu(e,unknownWord){
  const sel=selectionV075(),count=Object.values(sel).reduce((sum,list)=>sum+list.length,0);
  if(count<2)return false;
  const node=e.target.closest('[data-node]')?.dataset.node,edge=e.target.closest('[data-edge],[data-segment-edge],[data-route-edge]')?.dataset;
@@ -3760,13 +3793,14 @@ function selectionContextMenu(e){
  if(!hit&&copiedElements())commands.splice(-1,0,{id:'paste-selection',title:'Вставить здесь…',icon:'paste',run:()=>beginPaste(pt)});
  const html=`<div class="selection-menu-title">${uiIcon('marquee')} Выбрано · ${count}</div>`+
   commands.map(cmd=>contextCommand(cmd.title,cmd.icon,`data-context="${cmd.id}"`)).join('');
- const menu=openCanvasMenu('canvas-context',html,e.clientX,e.clientY);
+ const menu=openCanvasMenu('canvas-context',html,e.clientX,e.clientY,null,unknownWord);
  groupContextMenu(menu,e.clientX,e.clientY);
  for(const cmd of commands)$(`[data-context="${cmd.id}"]`,menu).onclick=caught(()=>{closeCanvasMenu();return cmd.run();});
  return true;
 }
 function contextMenu(e){
- if(!currentModal&&!S.readOnly&&!moveCommand&&!memberPick&&selectionContextMenu(e))return;
+ const unknownWord=StudioTerms.context(e);
+ if(!currentModal&&!S.readOnly&&!moveCommand&&!memberPick&&selectionContextMenu(e,unknownWord))return;
  const crossing=e.target.closest('[data-crossing]');
  if(crossing&&!S.readOnly){e.preventDefault();return crossingMenu(crossing);}
  if(moveCommand)cancelMoveCommand();
@@ -3888,7 +3922,7 @@ function contextMenu(e){
  const similar=node?similarChoices('node',node):drawing?similarChoices('drawing',page().drawings.find(d=>d.id===drawing.dataset.drawing)):
   clickedEdge?similarChoices('edge',clickedEdge):bus?similarChoices('bus',bus):[];
  if(similar.length)choices.splice(Math.max(1,choices.length-1),0,...similar.map(a=>[a.id,a.title]));
- const pt=worldPoint(e),position={x:e.clientX,y:e.clientY},menu=openCanvasMenu('canvas-context',choices.map(([id,t])=>contextCommand(t,canvasCommandIcons[id],`data-context="${id}"`)).join(''),position.x,position.y);
+ const pt=worldPoint(e),position={x:e.clientX,y:e.clientY},menu=openCanvasMenu('canvas-context',choices.map(([id,t])=>contextCommand(t,canvasCommandIcons[id],`data-context="${id}"`)).join(''),position.x,position.y,null,unknownWord);
  if(node||similar.length)groupContextMenu(menu,position.x,position.y);
  $$('[data-context]',menu).forEach(b=>b.onclick=caught(async()=>{const cmd=b.dataset.context;closeCanvasMenu();
   const match=visibility.find(a=>a.id===cmd)||similar.find(a=>a.id===cmd);if(match)return match.run();
@@ -4043,7 +4077,7 @@ function registry(attachNodeId=null,view={}){
    if(!internal&&current.availability&&resourceAvailability(result)!==current.availability)continue;
    const location=locationText(m);
    if(query&&!(m.title+' '+location).toLowerCase().includes(query))continue;
-   const uses=usage(m.id).length;
+   const uses=usage(m.id).length+StudioTerms.references(m.id).length;
    if(current.usage&&(current.usage==='used')!==Boolean(uses))continue;
    shown.push(row(m,location,uses,result,internal));
   }
@@ -4088,14 +4122,14 @@ function registry(attachNodeId=null,view={}){
  refresh();
 }
 function bindMaterialReplacement(dialog,source,back){
- const ctx=operationContext(),uses=usage(source.id),plan=C.materialMergePlan(S.project,source.id);
+ const ctx=operationContext(),uses=usage(source.id),terms=StudioTerms.references(source.id),plan=C.materialMergePlan(S.project,source.id);
  const sheets=new Set(uses.map(u=>u.pageIndex)).size;
  const candidates=S.project.materials.filter(m=>m!==source&&resourceSection(m)==='external');
  const editor=$('.material-editor',dialog),save=$('#mat-save',dialog);
  $('#mat-file-help',editor).textContent='Выберите новый файл, чтобы обновить все привязки этой записи.';
  const describe=m=>`${fileIcon(m)}<span><strong>${esc(m.title||sourceFileName(m))}</strong><small>${esc(locationText(m))}</small></span>`;
  editor.insertAdjacentHTML('beforebegin',`<div class="replacement-from">
-   ${describe(source)}<small>Листов · ${sheets}　Блоков · ${uses.length}${plan.previews.length?'　Предпросмотров · '+plan.previews.length:''}</small>
+   ${describe(source)}<small>Листов · ${sheets}　Блоков · ${uses.length}${terms.length?'　Терминов · '+terms.length:''}${plan.previews.length?'　Предпросмотров · '+plan.previews.length:''}</small>
   </div>
   <div class="replacement-tabs" role="group" aria-label="Способ замены">
    <button data-replace-mode="file" aria-pressed="true">${uiIcon('folder')} Новый файл или адрес</button>
@@ -4633,7 +4667,7 @@ function tableEditor(node,initialTab=node.summaryRows?'summary':'grid',addBlocks
   const target=e.target.closest('[data-cell]'),point={x:e.clientX,y:e.clientY},insert=target&&captureSymbolInsertion(target);
   const menu=openCanvasMenu('table-editor-context',contextCommand(allHeaders?'Сделать строками данных':'Сделать заголовком','rowBefore','id="editor-context-role"')+
    (selectedTrackIds(axis).some(id=>!axisHeaders.has(id))?contextCommand('Назначить класс…','settings','id="editor-context-class"'):'')+
-   (insert?contextCommand('Вставить символ…','symbol','id="editor-context-symbol"'):''),point.x,point.y);
+   (insert?contextCommand('Вставить символ…','symbol','id="editor-context-symbol"'):''),point.x,point.y,null,StudioTerms.context(e));
   $('#editor-context-role',menu).onclick=()=>{closeCanvasMenu();operate(()=>C.setTableHeaders(t,ids,!allHeaders));};
   const assign=$('#editor-context-class',menu);
   if(assign)assign.onclick=()=>{closeCanvasMenu();$('#row-class-menu').open=true;$('#editor-row-class').focus();};
@@ -5058,7 +5092,7 @@ function reviewProjectLinks(){
  rows();
 }
 function projectMenu(){
- const groups=[['Проект',[['open-document','folder','Открыть документ','Выбрать схему Studio или draw.io'],['import-drawio','importDiagram','Импорт из draw.io','Открыть draw.io или XML как редактируемую схему'],['review-links','reviewDiagram','Проверка схемы','Найти оборванные переходы и привязки'],...(featureEnabled('development')?[['development-tasks','checklist','Задачи схемы','Проверить готовность и выгрузить задачи']]:[]),...(!S.readOnly?[['project-feature-settings','settings','Настройки проекта','Ревизии, шрифты, фон листа и готовность']]:[]),...(nativeAvailable()?[['open-project-folder','folder','Открыть папку проекта','Показать текущий файл в папке']]:[]),['close-project','closeProject','Закрыть проект','Сохранить черновик и вернуться к недавним документам'],['interface-settings','settings','Интерфейс','Изменить масштаб панелей и окон'],...(desktopAvailable()?[['application-settings','preview','Просмотр офисных файлов','Выбрать приложение для оригиналов офисных файлов']]:[])]],['Сохранение',S.readOnly?[['download-html','download','Скачать HTML','Создать автономный просмотрщик схемы с внешними материалами'],['export-json','data','Данные JSON','Сохранить данные схемы без программы']]:[['save-document','save','Сохранить HTML','Обновить текущий HTML на диске · Ctrl+S'],['save-as','saveAs','Сохранить как…','Записать документ в новый HTML · Ctrl+Shift+S'],['save-revision','revisionHistory','Сохранить как ревизию…','Создать именованную версию рядом с файлом'],['save-editable-html','edit','Сохранить редактируемый HTML…','Записать копию, которую можно править прямо в браузере'],['export-project-zip','projectZip','Экспорт проекта в ZIP…','Собрать схему с оригиналами и предпросмотрами для переноса'],['download-html','download','Скачать HTML для просмотра','Скачать автономный просмотрщик схемы с внешними материалами'],['export-json','data','Данные JSON','Сохранить данные схемы без программы']]],['Материалы',[['bind-folder','folderAdd','Подключить папку материалов','Выбрать или сменить корневую папку материалов'],['registry','registry','Материалы','Открыть реестр файлов, адресов и внутренних ссылок'],...(S.readOnly?[]:[['externalize','extractFiles','Вынести вложения','Записать старые встроенные вложения в папку materials'],['backup-json','backup','Резервная копия','JSON с данными схемы и прежними встроенными вложениями']])]],...(!S.readOnly?[['Редактирование',[['rename-project','rename','Название проекта','Переименовать текущий документ'],['rename-page','pages','Название листа','Переименовать открытый лист схемы'],['layout','autoLayout','Автораскладка','Автоматически разместить блоки по связям'],['draw-settings','pen','Рисование','Настроить цвет, толщину и привязку рисунков'],['block-library','blockLibrary','Пользовательские блоки','Открыть библиотеку и конструктор блоков'],['groups','group','Подпроцессы','Организовать блоки в группы и метки']]]]:[]),['Вывод',[['print','pdf','PDF / печать','Распечатать схему или сохранить PDF средствами браузера']]]];
+ const groups=[['Проект',[['open-document','folder','Открыть документ','Выбрать схему Studio или draw.io'],['import-drawio','importDiagram','Импорт из draw.io','Открыть draw.io или XML как редактируемую схему'],['review-links','reviewDiagram','Проверка схемы','Найти оборванные переходы и привязки'],...(featureEnabled('development')?[['development-tasks','checklist','Задачи схемы','Проверить готовность и выгрузить задачи']]:[]),...(!S.readOnly?[['project-feature-settings','settings','Настройки проекта','Ревизии, шрифты, фон листа и готовность']]:[]),...(nativeAvailable()?[['open-project-folder','folder','Открыть папку проекта','Показать текущий файл в папке']]:[]),['close-project','closeProject','Закрыть проект','Сохранить черновик и вернуться к недавним документам'],['interface-settings','settings','Настройки программы','Масштаб интерфейса и словари русского языка'],...(desktopAvailable()?[['application-settings','preview','Просмотр офисных файлов','Выбрать приложение для оригиналов офисных файлов']]:[])]],['Сохранение',S.readOnly?[['download-html','download','Скачать HTML','Создать автономный просмотрщик схемы с внешними материалами'],['export-json','data','Данные JSON','Сохранить данные схемы без программы']]:[['save-document','save','Сохранить HTML','Обновить текущий HTML на диске · Ctrl+S'],['save-as','saveAs','Сохранить как…','Записать документ в новый HTML · Ctrl+Shift+S'],['save-revision','revisionHistory','Сохранить как ревизию…','Создать именованную версию рядом с файлом'],['save-editable-html','edit','Сохранить редактируемый HTML…','Записать копию, которую можно править прямо в браузере'],['export-project-zip','projectZip','Экспорт проекта в ZIP…','Собрать схему с оригиналами и предпросмотрами для переноса'],['download-html','download','Скачать HTML для просмотра','Скачать автономный просмотрщик схемы с внешними материалами'],['export-json','data','Данные JSON','Сохранить данные схемы без программы']]],['Материалы',[['bind-folder','folderAdd','Подключить папку материалов','Выбрать или сменить корневую папку материалов'],['registry','registry','Материалы','Открыть реестр файлов, адресов и внутренних ссылок'],...(S.readOnly?[]:[['externalize','extractFiles','Вынести вложения','Записать старые встроенные вложения в папку materials'],['backup-json','backup','Резервная копия','JSON с данными схемы и прежними встроенными вложениями']])]],...(!S.readOnly?[['Редактирование',[['rename-project','rename','Название проекта','Переименовать текущий документ'],['rename-page','pages','Название листа','Переименовать открытый лист схемы'],['layout','autoLayout','Автораскладка','Автоматически разместить блоки по связям'],['draw-settings','pen','Рисование','Настроить цвет, толщину и привязку рисунков'],['block-library','blockLibrary','Пользовательские блоки','Открыть библиотеку и конструктор блоков'],['groups','group','Подпроцессы','Организовать блоки в группы и метки']]]]:[]),['Вывод',[['print','pdf','PDF / печать','Распечатать схему или сохранить PDF средствами браузера']]]];
  modal('Документ',`<div class="document-menu">${groups.map(([title,items])=>`<section class="document-command-group"><h3>${title}</h3><div class="document-command-grid">${items.map(args=>menuCommand(...args)).join('')}</div></section>`).join('')}</div>`,'',true);$('.modal').classList.add('document-menu-dialog');$$('[data-action]',$('.modal')).forEach(b=>b.onclick=()=>{const cmd=b.dataset.action;if(!['save-document','save-as','externalize'].includes(cmd))closeModal();action(cmd).catch(err=>toast(err.message,8500));});
 }
 
@@ -5093,6 +5127,7 @@ async function openStandaloneDocument(data){
  return activateDocument(project,options);
 }
 async function init(){
+ StudioTerms.bind();
  if(window.STUDIO_DESKTOP&&['win32','linux'].includes(window.STUDIO_DESKTOP.platform)){
   document.body.classList.add('window-overlay');
   document.body.insertAdjacentHTML('afterbegin','<div id="window-title">Pipeline Studio</div>');
@@ -5471,6 +5506,17 @@ function v4RouteInspector(edge){if(edge.bus)return '<div class="notice">Связ
 
 /* V4 workspace — icon commands, live snapping, branch transfer, material audit. */
 const UI_ICONS={
+ spelling:'<path d="M2 14 6 4l4 10M4 10h4M13 4h3a2.5 2.5 0 0 1 0 5h-3zm0 5h4a2.5 2.5 0 0 1 0 5h-4zM10 19l3 3 8-7"/>',
+ formatBold:'<path stroke-width="2.7" d="M6 4h7a4 4 0 0 1 0 8H6zm0 8h8a4 4 0 0 1 0 8H6z"/>',
+ formatItalic:'<path stroke-width="2" d="M10 4h10M4 20h10M15 4 9 20"/>',
+ formatUnderline:'<path stroke-width="2" d="M6 4v7a6 6 0 0 0 12 0V4M4 21h16"/>',
+ quotes:'<path d="m8 7-5 5 5 5m4-10-5 5 5 5m0-10 5 5-5 5m4-10 5 5-5 5"/>',
+ hyperlink:'<path d="m9 15 6-6m-4-2 2-2a4.25 4.25 0 0 1 6 6l-2 2m-4 4-2 2a4.25 4.25 0 0 1-6-6l2-2"/>',
+ numberSign:'<path d="M10 3 6 21M18 3l-4 18M4 9h17M3 15h17"/>',
+ statusDots:'<rect x="2" y="6" width="20" height="12" rx="6"/><path stroke-width="3" d="M7 12h.1m4.9 0h.1m4.9 0h.1"/>',
+ dictionary:'<path d="M5 18V5q0-2 2-2h12v18H7a2 2 0 0 1 0-4h12M9 10h6m-3-3v6"/>',
+ person:'<circle cx="12" cy="7" r="4"/><path d="M4 21v-2a8 6 0 0 1 16 0v2"/>',
+ people:'<circle cx="9" cy="8" r="3.5"/><path d="M2 20v-1a7 5 0 0 1 14 0v1M16 5a3 3 0 0 1 0 6m2 3q4 1 4 6"/>',
  projectZip:'<path d="M4 3h16v18H4zM10 3v3h4v3h-4v3h4m-4 3h4v3h-4z"/>',
  home:'<path d="M3 11 12 3l9 8v10h-6v-7H9v7H3z"/>',
  save:'<path d="M5 3h12l4 4v14H3V3z"/><path d="M7 3v6h10V3M7 21v-8h10v8"/>',
@@ -6459,6 +6505,7 @@ function blockLibrary(view={}){
     <button type="button" id="block-library-new" class="primary">${uiIcon('zoomIn')} Новый блок</button>
    </div>
   </div>
+  <div class="catalog-help" aria-live="polite"></div>
   <input id="block-library-search" aria-label="Поиск по библиотеке" placeholder="Поиск по названию или ID" value="${esc(state.query)}">
   <div class="block-library-grid" id="block-library-grid"></div>
  </div>`);
@@ -6470,6 +6517,8 @@ function blockLibrary(view={}){
  const renderCards=()=>{
   const query=state.query.trim().toLowerCase();
   const matches=source().filter(def=>(def.name+' '+def.id).toLowerCase().includes(query));
+  const info=catalogInfo[{library:'saved',examples:'example',recent:'recent'}[state.section]];
+  $('.catalog-help',dialog).textContent=info.help;
   $('#block-library-count').textContent=savedBlocks().length;
   for(const tab of $$('[data-block-catalog]',dialog))tab.setAttribute('aria-pressed',String(tab.dataset.blockCatalog===state.section));
   grid.innerHTML=matches.map(def=>`<article class="block-library-card" data-block-card="${esc(def.id)}">
@@ -6477,11 +6526,11 @@ function blockLibrary(view={}){
    <div class="block-card-title"><strong title="${esc(def.name)}">${esc(def.name)}</strong><small>${C.blockFunctions[def.type||'block']} · ${def.size.width} × ${def.size.height}</small></div>
    <div class="block-card-actions">
     <button type="button" data-block-command="place">${uiIcon('zoomIn')} Вставить</button>
-    <button type="button" data-block-command="edit" title="${exampleMode()?'Создать на основе примера':'Изменить определение'}" aria-label="${exampleMode()?'Создать на основе примера':'Изменить определение'}">${uiIcon('edit')}</button>
+    <button type="button" data-block-command="edit" title="${!savedBlocks().includes(def)?'Создать на основе примера':'Изменить определение'}" aria-label="${!savedBlocks().includes(def)?'Создать на основе примера':'Изменить определение'}">${uiIcon('edit')}</button>
     <button type="button" data-block-command="download" title="Скачать JSON" aria-label="Скачать JSON">${uiIcon('download')}</button>
     ${!savedBlocks().includes(def)?'':`<button type="button" data-block-command="remove" title="Убрать из библиотеки" aria-label="Убрать из библиотеки">${uiIcon('trash')}</button>`}
    </div>
-  </article>`).join('')||`<p class="block-library-empty">${query?'Блоки не найдены.':'Здесь появятся сохранённые блоки.'}</p>`;
+  </article>`).join('')||`<p class="block-library-empty">${query?'Блоки не найдены.':info.empty}</p>`;
  };
  for(const tab of $$('[data-block-catalog]',dialog))tab.onclick=()=>{state.section=tab.dataset.blockCatalog;renderCards();};
  search.oninput=()=>{state.query=search.value;renderCards();};
@@ -6936,9 +6985,8 @@ function projectFeatureSettings(revisions=false){
  const project=S.project;
  const pg=page(),settings=project.settings||{},recover=pg.nodes.filter(n=>C.importedRows(pg,n));
  modal('Настройки проекта',`${FileRevisions.panel()}<div class="project-options">
-  <section><strong>${uiIcon('text')} Размер текста</strong><div class="grid2">
+  <section><strong>${uiIcon('text')} Текст схемы</strong>
    <label class="field">Новые блоки, px<input type="number" id="project-block-font" min="8" max="96" value="${settings.blockFontSize||14}"></label>
-   <label class="field">Интерфейс, px<input type="number" id="project-ui-font" min="10" max="22" value="${settings.uiFontSize||13}"></label></div>
    <label class="geometry-check"><input type="checkbox" id="project-font-existing">Обновить шрифт блоков на всех листах</label></section>
   <section>${collapseChoices()}</section>
   <section><strong>${uiIcon('pages')} ${esc(pg.title)}</strong>
@@ -6949,6 +6997,12 @@ function projectFeatureSettings(revisions=false){
     `<label class="geometry-check project-feature"><input type="checkbox" data-project-feature="${id}" ${featureEnabled(id)?'checked':''}><span>${title}</span></label>`
    ).join('')}</section>
   <small>Pipeline Studio · версия ${RELEASE}</small></div>`,'<button id="apply-project-features" class="primary">Применить</button>',true);
+ $('.project-switch').insertAdjacentHTML('beforeend',`<button id="terms-tab">Глоссарий</button><button id="acceptance-tab">Приёмка</button>`);
+ $('#terms-tab').onclick=()=>settingsChild(()=>StudioTerms.edit(),$('#terms-tab'));
+ $('#acceptance-tab').onclick=()=>settingsChild(StudioAcceptance.dialog,$('#acceptance-tab'));
+ $('.project-options > small').insertAdjacentHTML('beforebegin',`<section class="project-shared"><strong>${uiIcon('settings')} Для всех проектов</strong><button class="settings-dictionaries" id="program-settings">${uiIcon('settings')}Настройки программы${uiIcon('chevronRight')}</button></section>`);
+ StudioProofreading.settings($('#program-settings'));
+ $('#program-settings').onclick=()=>settingsChild(interfaceSettings,$('#program-settings'));
  bindCollapseChoices($('.project-options'));
  FileRevisions.bind(revisions);
  const background=$('#sheet-background'),stage=$('#stage');
@@ -6958,14 +7012,14 @@ function projectFeatureSettings(revisions=false){
  currentModal.onDispose=()=>{stage.style.backgroundColor=pg.background||'';};
  $('#apply-project-features').onclick=()=>{
   const features=Object.fromEntries($$('[data-project-feature]',$('.modal')).map(el=>[el.dataset.projectFeature,el.checked]));
-  const blockFontSize=+$('#project-block-font').value,uiFontSize=+$('#project-ui-font').value;
+  const blockFontSize=+$('#project-block-font').value;
   if(![...$$('input[type=number]',$('.modal'))].every(el=>el.value&&el.reportValidity()))return;
   const collapseIcon=$('.project-options [data-fold-icon][aria-pressed=true]').dataset.foldIcon;
   const existing=$('#project-font-existing').checked,background=$('#sheet-background').value,restore=$('#recover-tables')?.checked;
   closeModal();if(S.project!==project||S.readOnly)return;
   change(()=>{
    S.connectionBlockTemplate=null;S.connectionVariant=null;
-   project.settings={...settings,blockFontSize,uiFontSize,collapseIcon,features:{...settings.features,...features}};
+   project.settings={...settings,blockFontSize,collapseIcon,features:{...settings.features,...features}};
    pg.background=background;
    if(restore)for(const label of recover)C.restoreTable(pg,label,project);
    if(existing)for(const p of project.pages)for(const n of p.nodes)if(!n.editLocked&&!n.junction)n.fontSize=blockFontSize;
@@ -7740,19 +7794,33 @@ function finishConnectionJunction(pointer,hit){
  }
  return true;
 }
-function connectionBlockTemplate(source){
- if(S.connectionVariant)return S.connectionVariant;
- if(S.connectionBlockChoice==='source-style'){
-  const options=S.sourceOptions||{style:true,size:true,shape:true};
-  let node=makeNode('block',0,0);
-  if(options.style)node=C.applyProperties(node,'node',C.propertySnapshot(source,'node'));
-  if(options.size)Object.assign(node,{w:source.w,h:source.h});
-  if(options.shape&&!source.table&&!['table','image','summary','label'].includes(source.type)){
-   node.shape=source.shape||({decision:'diamond',ellipse:'oval',comment:'rounded'})[source.type];
-   if(source.customBlock)node.customBlock=C.clone(source.customBlock);
+const sourceParts={style:'Оформление',size:'Размер',shape:'Форма'};
+const defaultSourceParts={style:true,size:false,shape:true};
+function canCopyOutline(source,base){
+ return base?.type!=='text'&&!source.table&&!source.junction&&!['text','table','image','summary','label'].includes(source.type);
+}
+// The choice of block type is independent of the properties being copied.
+// Always start from the undecorated base, so clearing a checkbox is reversible.
+function sourceTemplateNode(source,options,base){
+ let node=base?C.clone(base):makeNode('block',0,0);
+ if(options.style){
+  const snap=C.propertySnapshot(source,'node');
+  if(node.type==='text'||source.type==='text'){
+   for(const key of ['fill','stroke','borderWidth','borderStyle'])delete snap.values[key];
   }
-  return node;
+  node=C.applyProperties(node,'node',snap);
  }
+ if(options.size)Object.assign(node,{w:source.w,h:source.h});
+ if(options.shape&&canCopyOutline(source,base)){
+  delete node.customBlock;
+  node.shape=source.shape||({decision:'diamond',ellipse:'oval'})[source.type]||'rounded';
+  if(source.customBlock)node.customBlock=C.clone(source.customBlock);
+ }
+ return node;
+}
+function connectionBlockTemplate(source){
+ if(S.connectionBlockChoice==='source-style')return sourceTemplateNode(source,S.sourceOptions||defaultSourceParts,S.connectionVariant);
+ if(S.connectionVariant)return S.connectionVariant;
  const choice=S.connectionBlockChoice||'',library=choice.split(':')[0],id=choice.slice(library.length+1);
  const definition=(library==='example'?C.blockExamples:savedBlocks()).find(def=>def.id===id);
  if(!S.connectionBlockTemplate||S.connectionBlockTemplate.definition!==definition){
@@ -8431,7 +8499,7 @@ async function v074Action(a){if(quickEdit)finishQuickEdit();const n=selected();
  return v4Action(a);
 }
 function v074OnChange(e){const id=e.target.id,n=selected(),v=e.target.value;if(id.startsWith('visibility-')){S.visibility[id.slice(11)]=e.target.checked;dbPut('visibility-v074',S.visibility).catch(()=>{});renderScene();renderPopover();return;}if(e.target.matches('[data-row-behavior]')){setRowControl(e.target.dataset.rowNode,e.target.dataset.rowBehavior,e.target.checked);return;}if(S.readOnly&&!id.startsWith('layout-'))return;if(id==='edge-arrow-start'&&S.selectedEdge){const edge=page().edges.find(x=>x.id===S.selectedEdge);if(edge)change(()=>edge.arrowStart=e.target.checked);return;}
- if(!S.readOnly&&S.selectedEdge&&['edge-label-centered','edge-label-segment'].includes(id)){const edge=page().edges.find(x=>x.id===S.selectedEdge);if(edge)change(()=>{if(id==='edge-label-centered')edge.labelCentered=e.target.checked;else if(v==='auto')delete edge.labelSegment;else edge.labelSegment=+v;});return;}
+ if(!S.readOnly&&S.selectedEdge&&['edge-label-centered','edge-label-segment'].includes(id)){const edge=page().edges.find(x=>x.id===S.selectedEdge);if(edge)change(()=>{delete edge.junctionLabelAngle;if(id==='edge-label-centered')edge.labelCentered=e.target.checked;else if(v==='auto')delete edge.labelSegment;else edge.labelSegment=+v;});return;}
  if(id==='layout-symmetry'||id==='layout-symmetry-gap'){
   const value=id==='layout-symmetry'?e.target.checked:Math.max(24,Math.min(600,Number(v)||64));
   const apply=()=>{if(id==='layout-symmetry'&&!value){S.project.pages[S.pageIndex]=C.materializeLayout(page(),S.display);page().layoutOptions.autoSpace=false;S.compact=false;}if(id==='layout-symmetry'&&value)page().layoutOptions.autoSpace=true;page().layoutOptions={...page().layoutOptions,[id==='layout-symmetry'?'busSymmetry':'symmetryGap']:value};};
@@ -8889,7 +8957,7 @@ function materialControls(n){
   ${sourceBadgeMode(n)==='hidden'||S.visibility.sources===false?`<button type="button" data-source-show="${esc(n.id)}">${uiIcon('visibility')} Показать плашку</button>`:C.materialBadgePosition(n)?`<button type="button" data-source-reset="${esc(n.id)}">${uiIcon('undo')} Вернуть плашку на место</button>`:''}`}
  </div>`:'';
  return `${badgeSettings}${S.readOnly?'':command('attach','registry','Прикрепить материалы к блоку','Прикрепить','property-wide')}<div class="property-materials">${ids.map(id=>`<div class="property-file-row">${materialChip(id)}${S.readOnly?'':`<button class="ui-command" data-detach="${esc(id)}" title="Отвязать от блока">${uiIcon('close')}</button>`}</div>`).join('')||'<small>Нет прикреплённых материалов</small>'}</div>`;}
-function showNodeMaterials(n,kind){const ms=[...new Set(n.materials||[])].map(findMaterial).filter(m=>m&&(!kind||m.kind===kind));modal('Источники блока',`<p class="sources-context">${richText(n.title)}</p><div class="sources-list">${ms.map(m=>materialChip(m.id)).join('')||'<p class="muted">Источников пока нет.</p>'}</div>`,S.readOnly?'':`<button id="sources-edit">${uiIcon('registry')} Открыть материалы</button>`,true,'sources');currentModal.returnList=true;const dialog=$('.modal');dialog.classList.add('sources-dialog');if($('#sources-edit'))$('#sources-edit').onclick=()=>registry(n.id);}
+function showNodeMaterials(n,kind){const ms=[...new Set(n.materials||[])].map(findMaterial).filter(m=>m&&(!kind||m.kind===kind));modal('Источники блока',`<p class="sources-context">${richText(n.title)}</p><div class="sources-list" data-source-owner="${esc(n.id)}">${ms.map(m=>materialChip(m.id)).join('')||'<p class="muted">Источников пока нет.</p>'}</div>`,S.readOnly?'':`<button id="sources-edit">${uiIcon('registry')} Открыть материалы</button>`,true,'sources');currentModal.returnList=true;const dialog=$('.modal');dialog.classList.add('sources-dialog');if($('#sources-edit'))$('#sources-edit').onclick=()=>registry(n.id);}
 
 function jumpToCell(target){const hit=C.cellTarget(S.project,target);if(!hit)return toast('Ячейка удалена или отсутствует в этом документе');
  rememberInspection();
@@ -9147,7 +9215,7 @@ function openHTMLPreview(m,sizeKey,parent){
  if(session.started)start();
 }
 let materialOpenVersion=0;
-async function openMaterial(id,parent=registryReturn()){
+async function openMaterial(id,parent=registryReturn(),reference){
  const ctx=operationContext(),origin=currentModal,request=++materialOpenVersion;
  const current=()=>request===materialOpenVersion&&currentModal===origin&&contextCurrent(ctx,true);
  await refreshMaterialRegistry();if(!current())return;
@@ -9162,10 +9230,16 @@ async function openMaterial(id,parent=registryReturn()){
  if(m.kind==='cell')return jumpToCell(m.target);
  if(m.kind==='page'||m.url?.startsWith('data:page/id,')){const pid=m.target?.pageId||m.url?.split(',')[1],index=S.project.pages.findIndex(p=>p.id===pid);if(index<0)return toast('Связанная страница отсутствует');if(currentModal||index!==S.pageIndex)rememberInspection();closeModal();closeFilePopover();visitSheet(index);return;}
  if(m.kind==='document'&&!m.previewPath&&!m.previewNativePath&&!m.previewURL&&!m.previewMaterial&&!m.previewAsset){
-  return canPreviewOffice(m)?openOfficePreview(m,ctx,sizeKey,parent):materialExternal(id);
+  if(!canPreviewOffice(m))return materialExternal(id);
+  await openOfficePreview(m,ctx,sizeKey,parent);
+ }else{
+  if(m.kind==='link'&&!m.embed)return materialExternal(id);
+  await v5OpenMaterial(id,sizeKey,parent,current);
  }
- if(m.kind==='link'&&!m.embed)return materialExternal(id);
- return v5OpenMaterial(id,sizeKey,parent,current);
+ if(reference&&request===materialOpenVersion&&currentModal&&currentModal!==origin){
+  if(reference.spot)PdfFragments.focus(reference.spot,m,reference.showPage);
+  else PdfFragments.attach(m,reference,currentModal);
+ }
 }
 function locationText(m){if(m.kind==='html')return 'Внутри схемы · '+(m.filename||m.title);if(m.kind==='page'||m.kind==='node'){const hit=C.internalTarget(S.project,m);return hit?hit.page.title+(hit.node?' / '+hit.node.title:' / весь лист'):'Цель внутренней ссылки удалена';}if(m.kind==='cell'){const hit=C.cellTarget(S.project,m.target);return hit?`${hit.page.title} / ${hit.node.title} / ячейка ${hit.row+1}:${hit.col+1}`:'Целевая ячейка не найдена';}return m.nativePath||m.path||m.url||m.filename||'Внутреннее хранилище';}
 function explorerLaunchURL(m){try{const u=new URL(m.nativeOpenURL||'');if(u.protocol!=='pipelinestudio:'||u.hostname!=='open'||!u.searchParams.get('path')||!u.searchParams.get('key'))return '';u.searchParams.set('action','folder');return u.href;}catch{return '';}}
@@ -9203,7 +9277,7 @@ async function materialExternal(id){
  const win=window.open('about:blank','_blank');if(win)win.opener=null;
  try{const url=await resolveMaterial(m);if(!url)throw Error('Подключите папку с исходным файлом');const resolved=new URL(url,location.href);if(!['http:','https:','blob:','file:'].includes(resolved.protocol))throw Error('Недопустимый адрес файла');if(win)win.location.href=resolved.href;else toast('Разрешите открытие новой вкладки для Studio.');}catch(e){win?.close();toast(e.message,8000);}
 }
-document.addEventListener('click',e=>{const a=e.target.closest?.('[data-material-action]');if(!a)return;e.preventDefault();e.stopPropagation();if(e.target.closest('[data-item-resize]')||suppressCanvasControlClick===e.pointerId&&e.detail)return;const id=a.dataset.materialId,job=a.dataset.materialAction;Promise.resolve(job==='preview'?openMaterial(id):job==='external'?materialExternal(id):materialLocation(id,a)).catch(e=>toast(e.message,8000));},true);
+document.addEventListener('click',e=>{const a=e.target.closest?.('[data-material-action]');if(!a)return;e.preventDefault();e.stopPropagation();if(e.target.closest('[data-item-resize]')||suppressCanvasControlClick===e.pointerId&&e.detail)return;const id=a.dataset.materialId,job=a.dataset.materialAction;Promise.resolve(job==='preview'?openMaterial(id,registryReturn(),PdfFragments.owner(a)):job==='external'?materialExternal(id):materialLocation(id,a)).catch(e=>toast(e.message,8000));},true);
 document.addEventListener('pointerdown',e=>{if(!e.target.closest?.('#file-location-popover,[data-material-action="location"]'))closeFilePopover();},true);
 document.addEventListener('keydown',e=>{if(e.key==='Escape')closeFilePopover();},true);
 Object.assign(typeName,{cell:'Ячейка таблицы',comment:'Комментарий'});
@@ -9989,8 +10063,16 @@ function applyFittedSize(pg,n,side=''){
   }
   const vertical=sides.has('top')&&sides.has('bottom');
   const horizontal=sides.has('left')&&sides.has('right');
-  n.x+=(n.w-w)*(vertical?0.5:Number(side.includes('w')));
-  n.y+=(n.h-h)*(horizontal?0.5:Number(side.includes('n')));
+  const next={...n,w,h,
+   x:n.x+(n.w-w)*(vertical?0.5:Number(side.includes('w'))),
+   y:n.y+(n.h-h)*(horizontal?0.5:Number(side.includes('n')))};
+  // For a straight through line the pivot is its actual attachment point.
+  // Both a shifted port and a per-edge offset can differ from the centre.
+  if(vertical||horizontal){
+   const axes=C.resizeAxes(pg,n);
+   C.holdResizeAxes({x:vertical&&axes.x,y:horizontal&&axes.y},n,next);
+  }
+  n.x=next.x;n.y=next.y;
  }
  n.w=w;n.h=h;
 }
@@ -10445,14 +10527,43 @@ async function openRecentDocument(key,choice=''){
 /* 0.7.4: state marks, source removal and compact document commands. */
 Object.assign(UI_ICONS,{pdf:'<path d="M6 3h8l4 4v14H6zM14 3v5h4M9 12h6m-6 4h6"/>',group:'<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/><path d="M10 6h7v8M6 10v7h8"/>',visibility:'<path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/>',home:'<path d="m3 10 9-7 9 7v11H3zM9 21v-8h6v8"/>',closeProject:'<path d="M10 4H4v16h6m4-12 4 4-4 4m-5-4h12"/>',resizeWindow:'<path d="m9 21 12-12m-6 12 6-6"/>',download:'<path d="M12 3v12m-4-4 4 4 4-4M4 17v4h16v-4"/>',data:'<path d="m8 5-5 7 5 7m8-14 5 7-5 7m-5-15-2 16"/>',rename:'<path d="m16 3 5 5-12 12H4v-5zM13 6l5 5"/>'});
 function nodeStateIcons(n,print=false){if(print||n._ghost||!S.visibility.status)return '';const marks=[],labels=[];if(n.editLocked&&S.visibility.protection){labels.push('Защита от правки');marks.push(`<span class="protection-badge" aria-hidden="true" title="Защита от ручной правки">${uiIcon('protection')}</span>`);}if(n.locked&&S.visibility.lock){labels.push('Фиксация координат');marks.push(`<span class="node-lock" aria-hidden="true" title="Фиксация координат">${uiIcon('lock')}</span>`);}if(n.relativeLock&&S.visibility.relative){labels.push('Перенос продолжения');marks.push(`<span class="relative-badge" aria-hidden="true" title="Последующие блоки перемещаются вместе с этим блоком">${uiIcon('relative')}</span>`);}return marks.length?`<button type="button" class="node-state-icons status-capsule" ${nodeControlAttributes(n,'status')} data-node-status="${esc(n.id)}" aria-controls="node-status-popover" aria-expanded="false" aria-label="Статусы: ${esc(n.title)} · ${labels.join(', ')}" title="${nodeControlTitle(n,labels.join(' · ')+'. Нажмите для подробностей')}">${marks.join('')}</button>`:'';}
+function visibilitySwitch(id,title,checked,icon='',disabled=false){
+ return `<label class="view-switch">${icon?uiIcon(icon):''}<span>${title}</span><input id="${id}" type="checkbox" ${checked?'checked':''} ${disabled?'disabled':''}></label>`;
+}
 function hiddenObjectsControl(){
  if(S.readOnly)return '';
  const hidden=sheetObjects().filter(obj=>obj.canvasHidden);
- return `<label class="mode-option"><input id="show-hidden" type="checkbox" ${S.showHidden?'checked':''}><span><strong>Показать скрытое · ${hidden.length}</strong><small>Пунктирная рамка отмечает скрытые блоки. Для возврата выберите «Сделать видимым» по ПКМ.</small></span></label>
-  ${page().nodes.some(n=>n.canvasHidden)?'<button id="locate-hidden" class="property-wide">Приблизить скрытые блоки</button>':''}
-  ${hidden.some(canSetVisibility)?'<button id="reveal-sheet" class="property-wide">Сделать всё видимым на листе</button>':''}`;
+ return `<section class="view-section">
+  ${visibilitySwitch('show-hidden','Показать скрытое <b class="view-count">'+hidden.length+'</b>',S.showHidden,'visibility')}
+  ${hidden.length?`<small>Пунктир отмечает временно показанные объекты.</small>
+   <div class="view-actions">
+   ${page().nodes.some(n=>n.canvasHidden)?'<button id="locate-hidden" title="Приблизить скрытые блоки">'+uiIcon('fit')+'Приблизить</button>':''}
+   ${hidden.some(canSetVisibility)?'<button id="reveal-sheet" title="Сделать все доступные объекты видимыми на листе">'+uiIcon('undo')+'Вернуть на лист</button>':''}</div>`:''}
+ </section>`;
 }
-function visibilityPopover(){const el=$('#mode-popover');el.hidden=false;el.className='mode-popover visibility-popover';el.innerHTML=`<h3>${uiIcon('visibility')}Видимость</h3>${hiddenObjectsControl()}${`<label class="mode-option"><input id="visibility-status" type="checkbox" ${S.visibility.status?'checked':''}><span><strong>Значки состояния блока</strong><small>Показать или скрыть всю полоску значков</small></span></label><div class="visibility-details"><label class="mode-option"><input id="visibility-lock" type="checkbox" ${S.visibility.lock?'checked':''} ${!S.visibility.status?'disabled':''}><span>Фиксация блока</span></label><label class="mode-option"><input id="visibility-relative" type="checkbox" ${S.visibility.relative?'checked':''} ${!S.visibility.status?'disabled':''}><span>Относительное положение</span></label><label class="mode-option"><input id="visibility-protection" type="checkbox" ${S.visibility.protection?'checked':''} ${!S.visibility.status?'disabled':''}><span>Защита от правки</span></label></div>`}<label class="mode-option"><input id="visibility-sources" type="checkbox" ${S.visibility.sources!==false?'checked':''}><span>Плашки источников</span></label><label class="mode-option"><input id="visibility-blockNumbers" type="checkbox" ${S.visibility.blockNumbers?'checked':''}><span>Номера блоков</span></label><label class="mode-option"><input id="visibility-icons" type="checkbox" ${S.visibility.icons?'checked':''}><span><strong>Иконки внутри блоков</strong><small>Рисунки и значки, добавленные к блоку</small></span></label>`;
+function visibilityPopover(){
+ const el=$('#mode-popover');
+ const scroll=el.hidden?0:el.scrollTop;
+ el.hidden=false;el.className='mode-popover visibility-popover';
+ const setting=(key,title,icon,disabled=false)=>visibilitySwitch('visibility-'+key,title,S.visibility[key]!==false,icon,disabled);
+ el.innerHTML=`<h3>${uiIcon('visibility')}Видимость<button class="close-button" aria-label="Закрыть">×</button></h3>
+  ${hiddenObjectsControl()}
+  <section class="view-section"><h4>На схеме</h4>
+   ${setting('sources','Плашки источников','registry')}
+   ${setting('blockNumbers','Номера блоков','numberSign')}
+   ${setting('icons','Иконки внутри блоков','image')}
+  </section>
+  <section class="view-section">
+   ${setting('status','Значки состояния','statusDots')}
+   <div class="view-children">
+    ${setting('lock','Фиксация блока','lock',!S.visibility.status)}
+    ${setting('relative','Относительное положение','relative',!S.visibility.status)}
+    ${setting('protection','Защита от правки','protection',!S.visibility.status)}
+   </div>
+  </section>`;
+ $('button.close-button',el).onclick=closePopover;
+ if(!S.readOnly)StudioProofreading.controls(el,S.visibility.proofreading);
+ el.scrollTop=scroll;
  const mode=$('#show-hidden',el),all=$('#reveal-sheet',el),locate=$('#locate-hidden',el);
  if(mode)mode.onchange=()=>{
   S.showHidden=mode.checked;
@@ -10558,7 +10669,7 @@ function makeDialogResizable(dialog,key,previousKey){
   resize(box.width+delta[0],box.height+delta[1]);positionDialog(dialog,box.left,box.top);store();
  });
 }
-function requestMaterialRemoval(id,attachNodeId=null,view={}){if(S.readOnly)return;const m=findMaterial(id);if(!m)return;const image=S.project.pages.flatMap(p=>p.nodes).some(n=>n.imageMaterial===id||n.icons?.some(ic=>ic.material===id));if(image)return toast('Сначала замените или удалите изображение, использующее этот источник.');const uses=usage(id).length;confirmDialog('Удалить источник?',`«${m.title}»${uses?' используется в '+uses+' блоках. Привязки будут убраны, текст ссылок останется.':'.'} Файлы на диске сохраняются. Ctrl+Z отменяет удаление.`,()=>{change(()=>S.project=C.removeMaterial(S.project,id));for(const key of [id,id+':preview']){if(DOC.urls.has(key))URL.revokeObjectURL(DOC.urls.get(key));DOC.urls.delete(key);}S.materialChecks.delete(id);registry(attachNodeId,view);});$('#yes-confirm').textContent='Удалить';$('#yes-confirm').classList.add('danger');}
+function requestMaterialRemoval(id,attachNodeId=null,view={}){if(S.readOnly)return;const m=findMaterial(id);if(!m)return;const image=S.project.pages.flatMap(p=>p.nodes).some(n=>n.imageMaterial===id||n.icons?.some(ic=>ic.material===id));if(image)return toast('Сначала замените или удалите изображение, использующее этот источник.');const uses=usage(id).length,count=StudioTerms.references(id).length;confirmDialog('Удалить источник?',`«${m.title}»${uses?' используется в '+uses+' блоках. Привязки будут убраны, текст ссылок останется.':'.'}${count?' Ссылки из глоссария будут сняты. Определения сохранятся.':''} Файлы на диске сохраняются. Ctrl+Z отменяет удаление.`,()=>{change(()=>S.project=C.removeMaterial(S.project,id));for(const key of [id,id+':preview']){if(DOC.urls.has(key))URL.revokeObjectURL(DOC.urls.get(key));DOC.urls.delete(key);}S.materialChecks.delete(id);registry(attachNodeId,view);});$('#yes-confirm').textContent='Удалить';$('#yes-confirm').classList.add('danger');}
 
 
 /* 0.7.5: relation roles, selection and drawing properties in the inspector. */
@@ -12021,7 +12132,7 @@ function finishEdgeLabel(commit=true){
  if(!edge||edge.editLocked||page().buses.find(b=>b.id===edge.bus)?.editLocked)return;
  const textChanged=edit.value!==edit.originalText;
  if(!textChanged&&edge.labelSegment===edit.segment)return;
- change(()=>{if(textChanged)setEdgeLabelText(edge,edit.value);edge.labelSegment=edit.segment;edge.labelCentered=true;});
+ change(()=>{if(textChanged)setEdgeLabelText(edge,edit.value);if(edge.labelSegment!==edit.segment)delete edge.junctionLabelAngle;edge.labelSegment=edit.segment;edge.labelCentered=true;});
 }
 function beginEdgeLabel(id,event){if(S.readOnly)return;const edge=page().edges.find(e=>e.id===id);if(!edge||edge.editLocked||page().buses.find(b=>b.id===edge.bus)?.editLocked)return;finishEdgeLabel();finishQuickEdit();const route=S.bundle.routes.get(id),segments=C.routeSegments(route),point=worldPoint(event);if(!segments.length)return;
  const distance=s=>{const dx=s.b.x-s.a.x,dy=s.b.y-s.a.y,t=Math.max(0,Math.min(1,((point.x-s.a.x)*dx+(point.y-s.a.y)*dy)/(dx*dx+dy*dy||1)));return Math.hypot(point.x-s.a.x-dx*t,point.y-s.a.y-dy*t);},segment=[...segments].sort((a,b)=>distance(a)-distance(b))[0];const text=C.edgeCaption(edge,page().nodes.find(n=>n.id===edge.source)).text;if(text.length>32||text.includes('\n')||edge.labelRuns?.length)return captionDialog(edge,segment.index);
@@ -12416,7 +12527,8 @@ function onKey(e){
   ($('#inspection-command')?.getClientRects().length||S.labelScope?.inspection)){
   e.preventDefault();return backFromInspection();
  }
- if((e.key===' '||e.key==='Enter')&&e.target.closest?.('#inspection-command button'))return;
+ if((e.key===' '||e.key==='Enter')&&e.target.closest?.('#inspection-command button,#proof-review button'))return;
+ if(e.key==='Escape'&&!currentModal&&!canvasMenu&&!S.popover)StudioProofreading.closeReview();
  if(canvasMenu?.el.id==='paint-picker'){
   if(e.key==='Escape'){e.preventDefault();$('[data-paint-reset]',canvasMenu.el).click();return;}
   if((e.ctrlKey||e.metaKey)&&e.code==='KeyS')closeCanvasMenu();
@@ -12496,8 +12608,8 @@ document.addEventListener('contextmenu',e=>{
  if(!el||el.disabled||el.readOnly||el.closest('#table-grid'))return;
  if(['text-edit','edge-caption-draft'].includes(el.id)){
   e.preventDefault();e.stopPropagation();
-  const commands=[['text-symbol','symbol','Вставить символ…'],['text-link','chain','Ссылка…'],['text-quotes','text','Кавычки-ёлочки'],['bold','text','Полужирный'],['italic','text','Курсив'],['underline','text','Подчеркнуть']];
-  const menu=openCanvasMenu('text-context',commands.filter(([id])=>id!=='text-link'||$('#text-link')).map(([id,icon,label])=>contextCommand(label,icon,'data-format-command="'+id+'"')).join(''),e.clientX,e.clientY,()=>el.focus());
+  const commands=[['text-symbol','symbol','Вставить символ…'],['text-link','hyperlink','Ссылка…'],['text-quotes','quotes','Кавычки-ёлочки'],['bold','formatBold','Полужирный'],['italic','formatItalic','Курсив'],['underline','formatUnderline','Подчеркнуть']];
+  const menu=openCanvasMenu('text-context',commands.filter(([id])=>id!=='text-link'||$('#text-link')).map(([id,icon,label])=>contextCommand(label,icon,'data-format-command="'+id+'"')).join(''),e.clientX,e.clientY,()=>el.focus(),StudioTerms.context(e));
   menu.onclick=event=>{const id=event.target.closest('button')?.dataset.formatCommand;if(!id)return;closeCanvasMenu();el.focus();$('#'+id+',[data-text-format="'+id+'"]',$('.modal'))?.click();};return;
  }
  const insert=captureSymbolInsertion(el);if(!insert)return;
@@ -12645,7 +12757,7 @@ Object.assign(UI_ICONS,{
  isolate:'<path d="M9 3H3v6m12-6h6v6M3 15v6h6m12-6v6h-6"/><path d="m12 6 6 3.5v5L12 18l-6-3.5v-5zM6 9.5l6 3 6-3M12 13v5"/>'
 });
 const blockDescriptions={
- block:'Шаг процесса с входами и выходами.',decision:'Разветвляет процесс по результатам проверки.',
+ block:'Один шаг процесса. Форма меняет только контур.',decision:'Разделяет процесс на ветви, например «Да» и «Нет».',
  text:'Надпись без рамки и заливки.',comment:'Пояснение, которое следует за связанным блоком.',
  label:'Объединяет блоки для переноса, изоляции и сворачивания.',note:'Примечание с настраиваемой ролью в цепочке.'
 };
@@ -12688,8 +12800,12 @@ function commandBlock(source=false){
  return origin&&connectionBlockTemplate(origin);
 }
 const blockExamples=()=>C.blockExamples.filter(def=>!savedBlocks().some(b=>b.id===def.id));
-const recentBlocks=()=>(S.recentBlocks||[]).map(id=>[...savedBlocks(),...blockExamples()].find(b=>b.id===id)).filter(Boolean);
-function rememberBlock(def){S.recentBlocks=[def.id,...(S.recentBlocks||[]).filter(id=>id!==def.id)].slice(0,8);}
+const recentBlocks=()=>(S.recentBlocks||[]).map(({id,library})=>
+ (library?savedBlocks():blockExamples()).find(b=>b.id===id)).filter(Boolean);
+function rememberBlock(def){
+ const entry={id:def.id,library:savedBlocks().some(b=>b.id===def.id)};
+ S.recentBlocks=[entry,...(S.recentBlocks||[]).filter(b=>b.id!==entry.id)].slice(0,8);
+}
 function kindCommand(id,selected){
  return `<button type="button" data-block-kind="${id}" aria-pressed="${selected===id}">${uiIcon(id)}<span>${blockFunctions[id]}<small>${blockDescriptions[id]}</small></span></button>`;
 }
@@ -12706,7 +12822,7 @@ function blockKindPicker(button){
  const linked=!!(S.pendingPort||S.portGesture),node=commandBlock(linked);
  if(!node)return;
  const html=Object.keys(blockFunctions).filter(id=>id!=='note'&&(!linked||id!=='label')).map(id=>kindCommand(id,node.type)).join('');
- const library=`<button id="creation-library">${uiIcon('blockLibrary')}<span>Пользовательские блоки<small>${linked?'Выбрать контур из библиотеки':'Вставить, создать или изменить шаблон'}</small></span></button>`;
+ const library=`<button id="creation-library">${uiIcon('blockLibrary')}<span>Пользовательские блоки<small>${linked?'Выбрать шаблон для нового блока на конце связи.':'Выбрать шаблон, создать свой или импортировать JSON.'}</small></span></button>`;
  const menu=commandPicker(button,html+library);if(!menu)return;
  menu.onclick=e=>{
   const b=e.target.closest('button');if(!b)return;
@@ -12739,41 +12855,79 @@ function crossingPicker(button){
   S.crossingMode=b.dataset.crossMode;closeCanvasMenu(true);renderCrossingChoice();renderConnectionPreview();
  };
 }
+const catalogInfo={
+ saved:{name:'Мои блоки',help:'Шаблоны, сохранённые в этом проекте.',empty:'Сохраните свой блок или импортируйте JSON в библиотеке.'},
+ example:{name:'Примеры',help:'Готовые образцы. Их можно вставить или взять за основу своего блока.',empty:'Все образцы уже есть в «Моих блоках».'},
+ recent:{name:'Недавние',help:'Последние выбранные шаблоны с момента открытия проекта.',empty:'Выберите шаблон в «Моих блоках» или «Примерах».'}
+};
 function renderConnectionTemplate(button){
- const def=commandBlock(true)?.customBlock;
- const title=S.connectionBlockChoice==='source-style'?'Как у исходного':def?.name||'Шаблон';
- button.title=title;
- setSceneMarkup(button,`${uiIcon('blockLibrary')}<span>${esc(title)}</span>${uiIcon('chevronDown')}`);
+ const node=commandBlock(true),copy=S.connectionBlockChoice==='source-style';
+ const title=copy?'От исходного':node?.customBlock?.name||'Шаблон';
+ const properties=Object.keys(sourceParts).filter(key=>S.sourceOptions?.[key]).map(key=>sourceParts[key].toLowerCase());
+ button.title=copy?'Как у исходного блока · '+properties.join(', '):title;
+ setSceneMarkup(button,`${uiIcon(copy?'painter':'blockLibrary')}<span>${esc(title)}</span>${uiIcon('chevronDown')}`);
+}
+function sourceTemplatePreview(node){
+ const outline=nodeContour(node)||'rounded';
+ const width=Math.min(94,48*node.w/node.h),height=Math.min(48,94*node.h/node.w);
+ const shape=node.type==='text'?uiIcon('text'):blockOutline(outline,node.fill||'#fff',node.stroke||'#a5b2c9');
+ const border=borderVariables({...node,borderWidth:Math.min(3,node.borderWidth??1)});
+ return `<div class="copy-sample"><div class="styled-border" style="width:${width}px;height:${height}px;${border}">${shape}</div></div>
+  <div><strong>${esc(blockFunctions[node.type]||'Новый блок')}</strong>
+  <small>${Math.round(node.w)} × ${Math.round(node.h)} px · шрифт ${esc(node.fontSize)} px</small></div>`;
 }
 function connectionTemplatePicker(button,tab){
- const catalogs={saved:['Пользовательские',savedBlocks()],example:['Примеры',blockExamples()],recent:['Недавние',recentBlocks()]};
- const options={style:true,size:true,shape:true,...S.sourceOptions};
- const initial=tab||(catalogs.saved[1].length?'saved':'example');
+ const pending=S.pendingPort||S.portGesture,source=page().nodes.find(n=>n.id===pending?.node);
+ if(!source)return;
+ const catalogs={saved:savedBlocks(),example:blockExamples(),recent:recentBlocks()};
+ const options={...defaultSourceParts,...S.sourceOptions};
+ const initial=tab||(catalogs.saved.length?'saved':'example');
+ const outline=canCopyOutline(source,S.connectionVariant);
+ if(!outline)options.shape=false;
  const html=`<button data-template="">${uiIcon('block')}<span>Без шаблона<small>Обычный блок с настройками проекта</small></span></button>
-  <button data-source-options aria-expanded="false">${uiIcon('painter')}<span>Как у исходного блока<small>Выбрать оформление, размер и форму</small></span>${uiIcon('chevronDown')}</button>
-  <div class="copy-source" hidden>${[['style','Оформление'],['size','Размер'],['shape','Форма']].map(([key,title])=>`<label class="geometry-check"><input type="checkbox" data-copy-part="${key}" ${options[key]?'checked':''}> ${title}</label>`).join('')}<button class="primary" data-template="source-style">Применить</button></div>
-  <div class="template-tabs">${Object.entries(catalogs).map(([id,[label]])=>`<button data-catalog="${id}">${label}</button>`).join('')}</div>
+  <button data-source-options aria-expanded="false">${uiIcon('painter')}<span>Как у исходного блока<small>Выбрать свойства для переноса</small></span>${uiIcon('chevronDown')}</button>
+  <div class="copy-source" hidden>
+   <div class="copy-parts">${Object.entries(sourceParts).map(([key,title])=>`<label class="geometry-check"><input type="checkbox" data-copy-part="${key}" ${options[key]?'checked':''} ${key==='shape'&&!outline?'disabled':''}> ${title}</label>`).join('')}</div>
+   <div class="copy-preview" aria-live="polite"></div>
+   <div class="copy-apply"><small>${outline?'Без текста и материалов.':'Для этой пары блоков форма не переносится.'}</small><button class="primary" data-template="source-style">Применить</button></div>
+  </div>
+  <div class="template-tabs" role="group" aria-label="Раздел библиотеки">${Object.keys(catalogs).map(id=>`<button data-catalog="${id}">${catalogInfo[id].name}</button>`).join('')}</div>
+  <small class="catalog-help"></small>
   <div class="template-items"></div>`;
  const menu=commandPicker(button,html);if(!menu)return;
+ const preview=()=>{
+  const node=sourceTemplateNode(source,options,S.connectionVariant);
+  $('.copy-preview',menu).innerHTML=sourceTemplatePreview(node);
+  $('[data-template="source-style"]',menu).disabled=!Object.values(options).some(Boolean);
+  canvasMenu.position();
+ };
  const draw=key=>{
   for(const b of $$('[data-catalog]',menu))b.setAttribute('aria-pressed',String(b.dataset.catalog===key));
-  $('.template-items',menu).innerHTML=catalogs[key][1].map(def=>{
+  $('.catalog-help',menu).textContent=catalogInfo[key].help;
+  $('.template-items',menu).innerHTML=catalogs[key].map(def=>{
    const id=(savedBlocks().includes(def)?'saved':'example')+':'+def.id;
    return `<button data-template="${esc(id)}" aria-pressed="${S.connectionBlockChoice===id}">${blockThumbnail(def)}<span>${esc(def.name)}<small>${blockFunctions[def.type||'block']} · ${def.size.width} × ${def.size.height} px</small></span></button>`;
-  }).join('')||'<small>'+(key==='recent'?'Здесь появятся последние использованные блоки.':'Добавьте блок в библиотеку через команду «Блок».')+'</small>';
+  }).join('')||'<small>'+catalogInfo[key].empty+'</small>';
+  canvasMenu.position();
  };
  draw(initial);
- menu.onchange=e=>{if(e.target.dataset.copyPart)options[e.target.dataset.copyPart]=e.target.checked;};
+ menu.onchange=e=>{if(e.target.dataset.copyPart){options[e.target.dataset.copyPart]=e.target.checked;preview()}};
  menu.onclick=e=>{
   const b=e.target.closest('button');if(!b)return;
   if(b.dataset.catalog)return draw(b.dataset.catalog);
   if(b.hasAttribute('data-source-options')){
-   const el=$('.copy-source',menu);el.hidden=!el.hidden;b.setAttribute('aria-expanded',String(!el.hidden));return;
+   const el=$('.copy-source',menu);el.hidden=!el.hidden;b.setAttribute('aria-expanded',String(!el.hidden));
+   if(!el.hidden)preview();else canvasMenu.position();
+   return;
   }
   if(!b.hasAttribute('data-template'))return;
-  S.connectionBlockChoice=b.dataset.template;S.connectionVariant=null;
+  S.connectionBlockChoice=b.dataset.template;
   if(b.dataset.template==='source-style')S.sourceOptions=options;
-  const def=commandBlock(true)?.customBlock;if(def&&b.dataset.template!=='source-style')rememberBlock(def);
+  else{
+   S.connectionVariant=null;
+   const def=commandBlock(true)?.customBlock;
+   if(def)rememberBlock(def);
+  }
   closeCanvasMenu();updateConnectStatus();renderConnectionPreview();
  };
 }
@@ -12833,7 +12987,8 @@ function commandOptionClick(e){
  if(btn.dataset.createShape)chooseCreationBlock(null,btn.dataset.createShape);
 }
 function chooseCreationBlock(type,shape){
- const linked=!!(S.pendingPort||S.portGesture),old=commandBlock(linked);
+ const linked=!!(S.pendingPort||S.portGesture),copySource=linked&&S.connectionBlockChoice==='source-style';
+ const old=copySource?(S.connectionVariant||makeNode('block',0,0)):commandBlock(linked);
  const node=type?makeNode(type,0,0):C.clone(old);
  if(type==='decision')Object.assign(node,{w:160,h:110});
  if(type==='comment')Object.assign(node,{title:'Комментарий',fill:'#fff9dd'});
@@ -12841,7 +12996,12 @@ function chooseCreationBlock(type,shape){
   delete node.customBlock;delete node.shape;
   if(shape!=='auto')node.shape=shape;
  }
- if(linked){S.connectionVariant=node;S.connectionBlockChoice='';renderConnectionTemplate($('#connection-template'));renderConnectionPreview();}
+ if(linked){
+  S.connectionVariant=node;
+  if(!copySource)S.connectionBlockChoice='';
+  else if(shape)S.sourceOptions={...defaultSourceParts,...S.sourceOptions,shape:false};
+  renderConnectionTemplate($('#connection-template'));renderConnectionPreview();
+ }
  else{S.placement.node=node;S.tool=node.type;if(S.cursor)showPlacement(S.cursor);}
  renderTools();renderCommandOptions();
 }
@@ -13863,6 +14023,9 @@ function captionDialog(edge,segment=edge.labelSegment,initialDraft){
    patch.labelRuns=current.labelRuns;
    if(source.type==='decision')patch.decisionResult='custom';
    if(source.type==='decision'||edge.labelDisplay)patch.labelDisplay='text';
+  }
+  if('labelSegment' in patch||(('labelOffsetX' in patch||'labelOffsetY' in patch)&&!current.labelOffsetX&&!current.labelOffsetY)){
+   patch.junctionLabelAngle=undefined;
   }
   if('label' in patch||'labelSegment' in patch){
    patch.labelSegment=current.labelSegment;patch.labelCentered=true;

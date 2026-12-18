@@ -1,0 +1,288 @@
+<!doctype html>
+<html lang="ru"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Чек-лист приёмки · Pipeline Studio </title>
+<style>
+*{box-sizing:border-box}
+:root{color:#172e50;background:#f4f7fc;font:15px/1.5 system-ui,sans-serif;--line:#dce4f1;--blue:#174ed7;--muted:#516584}
+body{margin:0}
+main{width:min(1120px,96%);margin:auto;padding:28px 0}
+header,.title,.tools,.filters,summary,footer{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+header,footer{justify-content:space-between}
+strong{font-weight:650}h1{margin:2px 0 0;font-size:clamp(22px,3vw,30px);letter-spacing:-.03em}
+.brand{font-size:13px;font-weight:650;color:var(--blue)}
+p,footer{font-size:14px;color:var(--muted);margin:8px 0}
+button,select,input,textarea{font:inherit;font-size:14px;border:1px solid #cbd6e9;border-radius:8px;color:inherit;background:white;padding:8px 11px;min-width:0;max-width:100%}
+button,select,summary{cursor:pointer}button{font-weight:550}
+button:hover,select:hover{border-color:var(--blue)}
+:focus-visible{outline:3px solid #8aaffd;outline-offset:1px}
+button.primary{background:var(--blue);color:white;border-color:var(--blue);padding:10px 16px}
+#progress{height:6px;overflow:hidden;border-radius:4px;background:#dce6f6;margin:18px 0 6px}
+#progress div{background:#108565;height:100%}
+.tools{position:sticky;top:0;z-index:2;background:#f4f7fc;padding:12px 0 9px}
+#search{flex:1;min-width:min(100%,210px)}
+.filters{gap:4px}
+.filters button{padding:7px 9px;background:transparent;border-color:transparent;font-size:13px}
+.filters button[aria-pressed=true]{color:#093faf;border-color:#acc4fc;background:#e4edff}
+.filters button:hover{border-color:#b7c8ec}
+footer{font-size:13px;margin:0 0 10px}
+#list{border:1px solid var(--line);border-radius:13px;background:#fff;overflow:hidden}
+article{display:grid;grid-template-columns:58px 1fr 168px;gap:14px;padding:17px 18px;align-items:start;scroll-margin-top:155px}
+article+article{border-top:1px solid var(--line)}
+article:hover{background:#fafdff}
+.id{font-variant-numeric:tabular-nums;color:#38578c;background:#f0f4fc;border-radius:6px;text-align:center;padding:4px;font-size:13px}
+h2{font-size:16px;line-height:1.4;margin:0;font-weight:650}
+article p{margin:4px 0 0;overflow-wrap:anywhere;color:#405471}
+article select{font-size:14px;width:100%;font-weight:550}
+select[data-status=done]{color:#096746;border-color:#b2e3d1;background:#e8faf2}
+select[data-status=partial]{color:#855200;border-color:#f6d393;background:#fffae9}
+select[data-status=redo]{color:#a62339;border-color:#ffc4c7;background:#fff1f2}
+details{margin-top:7px}
+summary{display:block;color:var(--blue);font-size:13px;width:fit-content}
+summary::-webkit-details-marker{display:none}
+textarea{display:block;width:100%;margin-top:6px;min-height:75px;resize:vertical}
+#empty{text-align:center;padding:30px}
+#saved[data-error]{color:#a62339}
+@media(max-width:820px){.tools{position:static}.filters{width:100%}article{grid-template-columns:54px minmax(0,1fr);gap:10px;padding:12px}article select{grid-column:2;width:fit-content}#group{flex:1}}
+@media(max-width:470px){main{width:94%}#group{width:100%;flex:auto}article{grid-template-columns:minmax(0,1fr) auto}article section{grid-row:2;grid-column:1/-1}.id{width:55px;align-self:center}article select{grid-row:1}button.primary{width:100%}}
+#transfer{background:#fff;border-radius:10px;border:1px solid var(--line);padding:10px 16px 15px;margin-top:12px}
+#transfer p{color:#224574}article p{white-space:pre-wrap}
+#group{max-width:100%}.tools>*{min-width:0}#list article{grid-template-columns:58px minmax(0,1fr) 168px}
+@media(max-width:820px){#list article{grid-template-columns:54px minmax(0,1fr)}}
+@media(max-width:470px){#list article{grid-template-columns:minmax(0,1fr)}}
+[hidden]{display:none!important} #saved{max-width:100%;overflow-wrap:anywhere} button:disabled{opacity:.7;cursor:default}
+</style></head>
+<body><main>
+<header><div><div class="brand">Pipeline Studio &nbsp; / &nbsp; Приёмка</div><h1>Чек-лист приёмки</h1></div>
+<div class="title"><button id="import">Перенести отметки</button><input id="previous" type="file" accept=".html,.htm" hidden><button id="write" class="primary">Сохранять в HTML</button><button id="download">Скачать копию</button></div></header>
+<p id="file-guide">Выберите этот же файл для записи. Пока файл не подключён, отметки хранятся в этом браузере.</p>
+<div id="transfer" role="status" hidden><p id="transfer-text"></p><div class="title">
+<button class="primary" id="transfer-apply">Применить</button><button id="transfer-cancel">Закрыть</button></div></div>
+<div id="progress"><div></div></div>
+<strong id="count" aria-live="polite"></strong>
+<div class="tools">
+<input id="search" type="search" placeholder="Номер, тема или замечание" aria-label="Поиск по номеру, теме или замечанию">
+<select id="group" aria-label="Группа проверок"><option value="all">Все группы</option><option value="focus">Для 0.7.99 · 14</option><option value="text">Проверка текста · 10</option><option value="base">Исходные · 71</option><option value="extra">Дополнения · 35</option></select>
+<div class="filters" role="group" aria-label="Статус"></div></div>
+<footer><span id="shown"></span><span id="saved" role="status"></span></footer>
+<div id="list"></div>
+<p id="empty" hidden>По этим условиям ничего не найдено. <button id="clear">Сбросить фильтры</button></p>
+<p>При смене компьютера скачайте копию с отметками и откройте её в браузере. В копию войдут все пункты с замечаниями, независимо от фильтров.</p>
+</main>
+<script type="application/json" id="data">[]</script>
+<script>
+'use strict';
+const $=q=>document.querySelector(q);
+const tasks=JSON.parse($('#data').textContent);
+const key='pipeline.acceptance.live.'+location.pathname;
+const statuses={todo:'Проверить',redo:'На доработке',partial:'Условно',done:'Принято'};
+const names={open:'Открытые',all:'Все',...statuses};
+let filter='open';
+const embedded=window.parent!==window;
+const template='<!doctype html>\n'+document.documentElement.outerHTML;
+const initial=new Map(tasks.map(t=>[t.id,{status:t.status,note:t.note||''}]));
+const saved=$('#saved'),write=$('#write');
+const json=()=>JSON.stringify(tasks).replaceAll('<','\\u003c');
+const report=(message,error=false)=>{
+ saved.toggleAttribute('data-error',error);
+ saved.textContent=message;
+};
+let base=$('#data').textContent,handle,timer,writing=false,changed=false;
+function draft(){
+ try{localStorage.setItem(key,JSON.stringify({base,tasks}));return true}catch{return false}
+}
+function save(){
+ changed=true;
+ if(embedded){
+  parent.postMessage({kind:'checklist-edit',values:tasks.map(t=>[t.status,t.note||''])},'*');
+  return;
+ }
+ if(!draft())report('Не удалось сохранить черновик. Скачайте копию.',true);
+ else report(handle?'Сохраняю…':'Черновик в браузере · файл ещё не обновлён');
+ clearTimeout(timer);
+ if(handle)timer=setTimeout(commit,400);
+}
+async function commit(){
+ if(!handle||writing||!changed)return;
+ writing=true;
+ const text=json();
+ try{
+  const file=await handle.getFile();
+  if(file.size>5*1024*1024)throw Error('Слишком большой файл.');
+  const source=await file.text();
+  const part=source.match(/<script type="application\/json" id="data">([\s\S]*?)<[/]script>/);
+  if(!part||part[1]!==base||!source.includes('pipeline.acceptance.live.'))
+   throw Error('Выбран другой чек-лист или файл изменён. Скачайте копию перед обновлением.');
+  const out=await handle.createWritable();
+  try{
+   await out.write(source.replace(part[0],()=>part[0].replace(part[1],()=>text)));
+   await out.close();
+  }catch(e){await out.abort().catch(()=>{});throw e}
+  base=text;
+  changed=text!==json();
+  if(changed)draft();
+  else try{localStorage.removeItem(key)}catch{}
+  report('Записано в '+handle.name+' · '+new Date().toLocaleTimeString('ru'));
+  write.textContent='Автосохранение включено';
+  write.disabled=true;
+  $('#file-guide').textContent='Отметки записываются в '+handle.name+'.';
+ }catch(e){
+  handle=null;write.disabled=false;write.textContent='Повторить запись';
+  report(e.message,true);
+ }finally{
+  writing=false;
+  if(handle&&changed)commit();
+ }
+}
+if(embedded){
+ write.hidden=true;
+ $('#file-guide').textContent='Изменения записываются в подключённый файл.';
+ window.addEventListener('keydown',e=>{
+  if(e.key==='Escape')parent.postMessage({kind:'checklist-close'},'*');
+  if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='s'){
+   e.preventDefault();parent.postMessage({kind:'checklist-save'},'*');
+  }
+ });
+}else{
+ try{
+  const local=JSON.parse(localStorage.getItem(key));
+  if(local?.base===base&&local.tasks.length===tasks.length){
+   tasks.forEach((t,i)=>{
+    const a=local.tasks[i];
+    if(a.id===t.id&&Object.hasOwn(statuses,a.status)&&typeof (a.note||'')==='string'){
+     t.status=a.status;t.note=a.note||'';
+    }
+   });
+   changed=true;report('Восстановлен черновик браузера. Подключите файл для записи.');
+  }
+ }catch{}
+ if(!window.showOpenFilePicker){
+  write.hidden=true;
+  $('#file-guide').textContent='Здесь доступно сохранение копии. Для прямой записи откройте чек-лист из настроек проекта Studio.';
+ }
+ write.onclick=async()=>{
+  try{
+   [handle]=await showOpenFilePicker({types:[{description:'Чек-лист',accept:{'text/html':['.html','.htm']}}]});
+   if(await handle.requestPermission({mode:'readwrite'})!=='granted')throw Error('Нет доступа для записи');
+   changed=true;await commit();
+  }catch(e){handle=null;if(e.name!=='AbortError')report(e.message,true)}
+ };
+ window.addEventListener('beforeunload',event=>{
+  if(writing||changed&&handle){event.preventDefault();event.returnValue=''}
+ });
+}
+function el(name,text,parent){
+ const item=document.createElement(name);item.textContent=text;parent.append(item);return item;
+}
+const filters=Object.entries(names).map(([id,title])=>{
+ const b=el('button',title,$('.filters'));b.dataset.filter=id;
+ b.onclick=()=>{filter=id;show()};
+ return {id,b,title};
+});
+const rows=tasks.map(t=>{
+ const row=document.createElement('article');
+ row.id='item-'+t.id;$('#list').append(row);
+ el('span','№'+t.id,row).className='id';
+ const content=el('section','',row);
+ el('h2',t.title,content);el('p',t.text,content);
+ const details=el('details','',content);
+ const summary=el('summary',t.note?'Замечание':'+ Замечание',details);
+ const note=el('textarea','',details);
+ note.setAttribute('aria-label','Замечание к №'+t.id);
+ note.placeholder='Что произошло и как повторить';
+ note.value=t.note||'';details.open=!!t.note;
+ note.oninput=()=>{t.note=note.value;summary.textContent=t.note?'Замечание':'+ Замечание';save()};
+ const state=el('select','',row);
+ state.setAttribute('aria-label','Статус №'+t.id);
+ for(const [id,title] of Object.entries(statuses))state.add(new Option(title,id));
+ state.value=state.dataset.status=t.status;
+ state.onchange=()=>{t.status=state.dataset.status=state.value;save();show()};
+ return {row,t,state,note,details,summary};
+});
+function matches(s,f){return f==='all'||(f==='open'?s!=='done':f===s)}
+const norm=v=>v.trim().toLowerCase().replaceAll('ё','е');
+function show(){
+ const q=norm($('#search').value).replace(/^№\s*/,'');
+ const byId=/^д?\d+$/.test(q);
+ const group=$('#group').value;
+ const done=tasks.filter(t=>t.status==='done').length;
+ $('#progress div').style.width=(done/tasks.length*100)+'%';
+ $('#count').textContent='Принято '+done+' из '+tasks.length+' · Открыто '+(tasks.length-done);
+ let shown=0;const totals=Object.fromEntries(Object.keys(names).map(k=>[k,0]));
+ for(const {row,t} of rows){
+  const fresh=/^Д(?:2[6-9]|3[0-5])$/.test(t.id);
+  const focus=fresh||['20','21','22','69'].includes(t.id);
+  const found=(group==='all'||group==='focus'&&focus||group==='text'&&fresh||group===(t.id.startsWith('Д')?'extra':'base')) &&
+    (byId?norm(t.id)===q:norm([t.id,t.title,t.text,t.note].join(' ')).includes(q));
+  if(found)for(const k in totals)if(matches(t.status,k))totals[k]++;
+  const visible=found&&matches(t.status,filter);
+  row.style.display=visible?'':'none';
+  if(visible)shown++;
+ }
+ for(const {id,title,b} of filters){
+  b.textContent=title+' '+totals[id];b.setAttribute('aria-pressed',String(filter===id));
+ }
+ $('#shown').textContent='Показано '+shown+' из '+tasks.length;
+ $('#empty').hidden=!!shown;$('#list').hidden=!shown;
+}
+const picker=$('#previous');
+$('#import').title='Выберите ранее сохранённую копию с отметками.';
+$('#import').onclick=()=>picker.click();
+$('#transfer-cancel').onclick=()=>{$('#transfer').hidden=true;$('#transfer-apply').onclick=null};
+picker.onchange=async()=>{
+ const file=picker.files[0];picker.value='';
+ if(!file)return;
+ const box=$('#transfer'),message=$('#transfer-text'),apply=$('#transfer-apply');
+ box.hidden=false;apply.hidden=true;apply.onclick=null;
+ message.textContent='Читаю отметки…';
+ try{
+  if(file.size>5*1024*1024)throw Error();
+  // Extract only the inert JSON data. Never load the selected document in a frame.
+  const part=(await file.text()).match(/<script type="application\/json" id="data">([\s\S]*?)<[/]script>/);
+  if(!part)throw Error();
+  const data=JSON.parse(part[1]);
+  if(!Array.isArray(data))throw Error();
+  const map=new Map(data.filter(t=>typeof t?.id==='string'&&typeof t.status==='string'&&
+   Object.hasOwn(statuses,t.status)&&typeof (t.note??'')==='string').map(t=>[t.id,t]));
+  let found=0,conflicts=0;
+  const changes=[];
+  const edited=t=>t.status!==initial.get(t.id).status||(t.note||'')!==initial.get(t.id).note;
+  for(const entry of rows){
+   const {t}=entry,incoming=map.get(t.id);
+   if(!incoming||t.title!==incoming.title)continue;
+   found++;
+   if(incoming.status===t.status&&(t.note||'')===(incoming.note||''))continue;
+   if(edited(t)||initial.get(t.id).note||initial.get(t.id).status!=='todo'){conflicts++;continue}
+   changes.push([entry,incoming]);
+  }
+  if(!found)throw Error();
+  message.textContent='Совпало пунктов · '+found+'. Изменится · '+changes.length+'. Сохранены местные правки · '+conflicts+'.';
+  apply.hidden=!changes.length;
+  apply.onclick=()=>{
+   let count=0;
+   for(const [{t,state,note,summary,details},incoming] of changes){
+    if(edited(t))continue;
+    t.status=state.dataset.status=state.value=incoming.status;
+    t.note=note.value=incoming.note||'';
+    summary.textContent=t.note?'Замечание':'+ Замечание';details.open=!!t.note;
+    count++;
+   }
+   apply.hidden=true;apply.onclick=null;save();show();
+   message.textContent='Перенесено отметок · '+count+'.';
+  };
+ }catch{
+  message.textContent='Выберите HTML, сохранённый кнопкой «Скачать HTML с отметками» в предыдущем чек-листе. Допустимый размер до 5 МБ.';
+ }
+};
+$('#search').oninput=show;$('#group').onchange=show;
+$('#clear').onclick=()=>{$('#search').value='';$('#group').value='all';filter='all';show()};
+$('#download').onclick=()=>{
+ const data=JSON.stringify(tasks).replaceAll('<','\\u003c');
+ const html=template.replace(/(<script type="application\/json" id="data">)[\s\S]*?(<[/]script>)/,(_,a,b)=>a+data+b);
+ const link=document.createElement('a');
+ link.href=URL.createObjectURL(new Blob([html],{type:'text/html;charset=utf-8'}));
+ link.download='Checklist-'+new Date().toISOString().slice(0,19).replaceAll(':','-')+'.html';
+ link.click();setTimeout(()=>URL.revokeObjectURL(link.href),30000);
+};
+show();
+</script></body></html>

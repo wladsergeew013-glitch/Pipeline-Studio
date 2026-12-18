@@ -143,6 +143,36 @@ const {playwright,launchOptions}=require('./browser_runtime');
   const restored=(await save()).pages[0].nodes[0];
   assert(restored.autoSize&&restored.w<150&&restored.x+restored.w/2===310);
 
+  // The straight path can run away from the centre of all three blocks.
+  // Test both a proportional port and an absolute offset clamped on shrink.
+  for(const vertical of [true,false]){
+   await reset({title:long,x:390,y:300,w:300,h:150,shape:'rectangle',
+    portOffsets:vertical?{top:.28,bottom:.28}:{}});
+   await p.evaluate(vertical=>{
+    const s=Studio.state,pg=s.project.pages[0],current=pg.nodes[0];
+    s.editModes.resizeAxes=false;
+    const where=vertical?'y':'x';
+    pg.nodes.push({...current,id:'before',[where]:5},{...current,id:'after',[where]:vertical?580:810});
+    pg.edges=[['before','sample'],['sample','after']].map(([source,target],i)=>({
+     id:'line'+i,source,target,sourcePort:vertical?'bottom':'right',targetPort:vertical?'top':'left',
+     ...vertical?{}:{sourcePortOffset:30,targetPortOffset:30}
+    }));
+    Studio.render();
+   },vertical);
+   await node.locator('[data-resize-side=se]').dblclick();
+   for(const text of ['Да',long,'Согласовать\nзаявку']){
+    await p.evaluate(text=>Studio.change(()=>{Studio.state.project.pages[0].nodes[0].title=text}),text);
+    assert((await measure()).ranges.every(r=>!r.clipped));
+    assert(await p.evaluate(axis=>{
+     const pg=Studio.state.display,endpoint=Studio.Core.edgeEndpoint;
+     return pg.edges.length===2&&pg.edges.every(e=>{
+      const point=role=>endpoint(pg.nodes.find(n=>n.id===e[role]),e,role)[axis];
+      return Math.abs(point('source')-point('target'))<.01;
+     });
+    },vertical?'x':'y'),'off-centre connections stay straight after text changes');
+   }
+  }
+  console.log('PASS Automatic fitting preserves off-centre ports and individual edge offsets');
   console.log('PASS Tight text fit for small and multi-line content, rich text, fields, multiple shapes, shrink on edit and undo');
   assert.deepEqual(errors,[]);
  }finally{await browser.close();}

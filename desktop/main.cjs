@@ -53,6 +53,7 @@ if(!app.requestSingleInstanceLock()){app.quit()}else{
    const drawio={name:'Схемы draw.io',extensions:['drawio','xml']};
    const filters=route==='pick'?[{name:'Материалы',extensions:[...EXTENSIONS].map(e=>e.slice(1))}]
     :route==='pick-save'?[{name:'Документ Pipeline Studio',extensions:['html','htm']}]
+    :data.format==='checklist'?[{name:'Чек-лист приёмки',extensions:['html','htm']}]
     :data.format==='drawio'?[drawio,{name:'Все файлы',extensions:['*']}]
     :[{name:'Схемы Studio и draw.io',extensions:[...studio.extensions,...drawio.extensions]},studio,drawio,{name:'Все файлы',extensions:['*']}];
    if(route==='pick-save'){
@@ -60,7 +61,7 @@ if(!app.requestSingleInstanceLock()){app.quit()}else{
     const result=await dialog.showSaveDialog(win,{title:'Сохранить документ Pipeline Studio',defaultPath:data.documentPath?path.join(directory,name):name,filters});
     return result.canceled?null:result.filePath;
    }
-   const result=await dialog.showOpenDialog(win,{title:route==='pick-document'?'Открыть документ Pipeline Studio':'Выбрать оригинал',defaultPath:directory,properties:['openFile'],filters});
+   const result=await dialog.showOpenDialog(win,{title:data.format==='checklist'?'Подключить чек-лист приёмки':route==='pick-document'?'Открыть документ Pipeline Studio':'Выбрать оригинал',defaultPath:directory,properties:['openFile'],filters});
    return result.canceled?null:result.filePaths[0];
   },opener:async(file,folder)=>{
    if(folder){shell.showItemInFolder(file);return;}
@@ -104,18 +105,24 @@ if(!app.requestSingleInstanceLock()){app.quit()}else{
     await shell.openExternal(u.href);
     return {opened:true};
    }
-   if(route==='verify-pdf'){
-    const file=bridge.resolve({nativePath:fileURLToPath(data.url)});
+   if(['verify-pdf','read-pdf','read-office-pdf'].includes(route)){
+    const file=route==='read-office-pdf'?fileURLToPath((await officePreview.open(bridge.resolve(data))).fileURL):
+     bridge.resolve({nativePath:fileURLToPath(data.url)});
     if(path.extname(file).toLowerCase()!=='.pdf')throw Error('Для предпросмотра нужен PDF-файл');
     const handle=await fs.promises.open(file,fs.constants.O_RDONLY|fs.constants.O_NONBLOCK);
     try{
      if(!(await handle.stat()).isFile())throw Error('Для предпросмотра нужен PDF-файл');
-     const bytes=Buffer.alloc(1024),{bytesRead}=await handle.read(bytes);
+     // A positional check keeps the cursor at the PDF header for readFile().
+     const bytes=Buffer.alloc(1024),{bytesRead}=await handle.read(bytes,0,bytes.length,0);
      if(!/^[ \t\r\n]*%PDF-[0-9]\.[0-9]/.test(bytes.toString('utf8',0,bytesRead).replace(/^\uFEFF/,'')))throw Error('Для предпросмотра нужен PDF-файл');
+     if(route!=='verify-pdf'){
+      if((await handle.stat()).size>64*1024*1024)throw Error('Для разметки нужен PDF до 64 МБ.');
+      return new Uint8Array(await handle.readFile());
+     }
      return {url:pathToFileURL(file).href};
     }finally{await handle.close();}
    }
-   if(!['pick','pick-document','pick-folder','pick-save','stat','link','read-document','open','folder','save','file-revisions'].includes(route))throw Error('Неизвестная команда');
+   if(!['pick','pick-document','pick-folder','pick-save','stat','link','read-document','open','folder','save','file-revisions','save-checklist'].includes(route))throw Error('Неизвестная команда');
    return bridge.command(route,data);
   });
   win.webContents.on('will-navigate',(event,url)=>{if(!isEditorURL(url)){event.preventDefault();external(url).catch(e=>dialog.showErrorBox('Не удалось открыть источник',e.message));}});

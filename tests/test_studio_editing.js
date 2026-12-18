@@ -351,3 +351,78 @@ check('A dragged segment and a free comb use the same permission to pass through
  assert(!C.busEditAllowed(scene,'bar',340,null,rules));
  assert(C.busEditAllowed(scene,'bar',340,null,{...rules,through:true}));
 });
+
+check('Explicit caption positions survive a junction, a new branch and removal in both flow directions',()=>{
+ const routes=pg=>C.bundleRoutes(C.display(pg,new Set(),false)).routes;
+ const checkCaption=(pg,map,pos)=>{
+  const labels=pg.edges.filter(e=>e.label);
+  assert.equal(labels.length,1);
+  const label=labels[0],route=map.get(label.id),actual=C.labelPlacement(label,route);
+  assert(C.routeSegments(route)[label.labelSegment]);
+  assert.equal(actual.angle,pos.angle);
+  assert(Math.hypot(actual.x-pos.x,actual.y-pos.y)<.01);
+  assert.equal(label.label,'Документ');assert.equal(label.labelRuns[0].style.italic,true);
+  assert.equal(label.labelFill,'#c7e2fb');assert.equal(label.labelAlign,'right');
+  assert(pg.edges.every(e=>e===label||!e.labelRuns));
+ };
+ for(const reverse of [false,true])for(const segment of [0,1,2]){
+  for(const [x,y] of [[180,30],[300,100],[450,230]]){
+   const edge=line('through','a','b',{arrow:!reverse,arrowStart:reverse,parentRole:reverse?'target':'source',
+    label:'Документ',labelSegment:segment,labelOffsetX:3,labelOffsetY:8,labelAlign:'right',labelFill:'#c7e2fb',
+    labelRuns:[{start:0,end:4,style:{italic:true}}],manualRouteMode:'junction-orthogonal',
+    manualRoute:[{dx:180,dy:0},{dx:180,dy:200}]});
+   const pg=sheet([block('a',0,0),block('b',550,200),block('extra',600,450)],[edge]);
+   const route=routes(pg).get('through'),before=C.labelPlacement(edge,route),j=C.junctionNode(x,y,'tap');
+   const parts=C.splitConnectionAt(pg,edge,route.points,C.nearestRoutePoint(route.points,{x,y}),j);
+   pg.nodes.push(j);
+   assert.equal(parts[reverse?1:0].id,'through');
+   pg.edges.push(line('branch','tap','extra',{sourcePort:C.freeJunctionSide(pg,j,'bottom'),targetPort:'top'}));
+   const reopened=JSON.parse(JSON.stringify(pg));
+   const after=routes(reopened);
+   checkCaption(reopened,after,before);
+   const bypass=C.bypassJunction(reopened,'tap',after);
+   assert(bypass.page.edges.some(e=>e.id==='branch'));
+   checkCaption(bypass.page,routes(bypass.page),before);
+  }
+ }
+});
+check('Split routes keep manually shifted labels on the correct side and decisions on their own output',()=>{
+ for(const type of ['block','decision']){
+  const pg=sheet([block('a',0,0,{type}),block('b',500,0)],[line('original','a','b',
+   {label:'Да',labelSegment:0,labelOffsetX:105,labelOffsetY:-11})]);
+  const points=[{x:120,y:30},{x:500,y:30}],j=C.junctionNode(360,30,'tap');
+  const label=C.labelPlacement(pg.edges[0],C.pathData(points));
+  const parts=C.splitConnectionAt(pg,pg.edges[0],points,C.nearestRoutePoint(points,{x:360,y:30}),j);
+  pg.nodes.push(j);
+  const owner=parts[type==='decision'?0:1];
+  assert.equal(owner.label,'Да');
+  assert.deepEqual(C.labelPlacement(owner,C.bundleRoutes(C.display(pg,new Set(),false)).routes.get(owner.id)),label);
+ }
+});
+
+check('A pinned decision caption retains its direction, result and segment across a junction',()=>{
+ const near=(a,b)=>assert(Math.abs(a-b)<.01, a+' vs '+b);
+ const routes=pg=>C.bundleRoutes(C.display(pg,new Set(),false)).routes;
+ for(const centered of [true,false])for(const segment of [0,1,2]){
+  for(const [x,y] of [[180,30],[300,100],[450,230]]){
+   const edge=line('condition','a','b',{decisionResult:'yes',label:'Да',labelCentered:centered,
+    ...centered?{labelSegment:segment}:{},labelOffsetX:3,labelOffsetY:8,
+    manualRouteMode:'junction-orthogonal',manualRoute:[{dx:180,dy:0},{dx:180,dy:200}]});
+   const pg=sheet([block('a',0,0,{type:'decision'}),block('b',550,200)],[edge]);
+   const route=routes(pg).get(edge.id),before=C.labelPlacement(edge,route);
+   const junction=C.junctionNode(x,y,'tap');
+   const [first,last]=C.splitConnectionAt(pg,edge,route.points,C.nearestRoutePoint(route.points,{x,y}),junction);
+   pg.nodes.push(junction);
+   assert.equal(C.decisionResult(first),'yes');assert.equal(C.decisionResult(last),null);
+   const split=routes(pg),placed=C.labelPlacement(first,split.get(first.id));
+   for(const key of ['x','y','angle'])near(placed[key],before[key]);
+   const merged=C.bypassJunction(pg,junction.id,split);
+   const after=C.labelPlacement(merged.edge,routes(merged.page).get(merged.edge.id));
+   for(const key of ['x','y','angle'])near(after[key],before[key]);
+   assert.equal(after.segment,before.segment);
+   assert.equal(merged.edge.junctionLabelAngle,undefined);
+   first.junctionLabelAngle=60;
+   assert.throws(()=>C.validatePresentation({pages:[pg]}),/угол подписи/);
+  }
+ }
+});

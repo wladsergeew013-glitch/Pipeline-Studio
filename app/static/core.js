@@ -1455,6 +1455,8 @@ C.hyphenateRussian=text=>String(text||'').replace(/[А-Яа-яЁё]{4,}/g,word=>
   if(!removed.length)return out;
   const keys=new Set(removed.map(m=>m.id));
   forgetMaterials(out,removed,keys);
+  if(Array.isArray(out.glossary))for(const t of out.glossary)if(Array.isArray(t?.sources))for(const r of t.sources)if(keys.has(r.material)){delete r.material;delete r.spot}
+  for(const pg of out.pages)for(const n of pg.nodes)if(n.pdfTargets)n.pdfTargets=n.pdfTargets.filter(v=>!keys.has(v.material));
   for(const m of out.materials)if(keys.has(m.previewMaterial))delete m.previewMaterial;
   for(const pg of out.pages)for(const n of pg.nodes){
    if(keys.has(n.imageMaterial)||n.icons?.some(ic=>keys.has(ic.material)))throw new Error('Источник используется как изображение блока. Сначала замените изображение.');
@@ -1498,6 +1500,12 @@ C.hyphenateRussian=text=>String(text||'').replace(/[А-Яа-яЁё]{4,}/g,word=>
   if(problem)throw Error(problem);
   const out=C.clone(project);
   forgetMaterials(out,[out.materials.find(m=>m.id===from)],new Set([from]));
+  if(Array.isArray(out.glossary))for(const t of out.glossary)if(Array.isArray(t?.sources)){
+   const existing=t.sources.some(r=>r.material===to);
+   if(existing)t.sources=t.sources.filter(r=>r.material!==from);
+   else for(const r of t.sources)if(r.material===from){r.material=to;delete r.spot}
+  }
+  for(const pg of out.pages)for(const n of pg.nodes)if(n.pdfTargets)n.pdfTargets=n.pdfTargets.filter(v=>v.material!==from);
   for(const m of out.materials)if(m.previewMaterial===from){
    m.previewMaterial=to;m.version=(m.version||1)+1;
   }
@@ -2411,7 +2419,11 @@ Core.duplicateSelection=(pg,selection)=>Core.insertSelection(pg,Core.captureSele
    }
   }C.validatePresentation({pages:[out]});return out;
  }
- const labelPlacement=(edge,route)=>{const p=prev.labelPlacement(edge,route);return {...p,x:p.x+(edge.labelOffsetX||0),y:p.y+(edge.labelOffsetY||0)};};
+ const labelPlacement=(edge,route)=>{
+  const p=prev.labelPlacement(edge,route);
+  if(edge.labelCentered!==false&&[0,-90].includes(edge.junctionLabelAngle))p.angle=edge.junctionLabelAngle;
+  return {...p,x:p.x+(edge.labelOffsetX||0),y:p.y+(edge.labelOffsetY||0)};
+ };
  Object.assign(C,{display,dragPlan,prepareMove,moveNodes,setEdgeSymmetry,updateSymmetry,releaseSymmetry,coupledRoots,expandedFolds,normalizeV6,convertNode,bulkPatch,labelPlacement,geometryConflicts,routeEditAllowed,busGeometryConflicts,busEditAllowed});
 })(Core);
 
@@ -2551,6 +2563,57 @@ Core.nearestRoutePoint=function(points,point){
 Core.canSplitConnection=function(pg,edge){
  return !!edge&&!edge.bus&&!edge.editLocked&&!pg.symmetrySets?.some(set=>set.edges.includes(edge.id))&&!Core.edgeRelationship(pg,edge)?.annotation;
 };
+// An explicit caption belongs to a point along the route, not to an index in
+// either half of a split. Its offset is measured from the selected segment.
+function routeLength(points){
+ return Core.routeSegments({points}).reduce((total,part)=>total+part.length,0);
+}
+function positionedCaption(edge,points){
+ if(!Number.isInteger(edge.labelSegment)&&!edge.labelOffsetX&&!edge.labelOffsetY&&edge.junctionLabelAngle===undefined)return null;
+ const route=Core.pathData(points),pos=Core.labelPlacement(edge,route);
+ if(edge.labelCentered===false){
+  const point=Core.nearestRoutePoint(points,{x:pos.x,y:pos.y+7});
+  return point?{pos,distance:routeLength([...points.slice(0,point.index+1),point])}:null;
+ }
+ const parts=Core.routeSegments(route),part=parts[pos.segment];
+ if(!part)return null;
+ // A dragged caption may sit beyond the midpoint of the chosen segment.
+ const dx=part.b.x-part.a.x,dy=part.b.y-part.a.y;
+ const shift=((edge.labelOffsetX||0)*dx+(edge.labelOffsetY||0)*dy)/part.length;
+ const inset=Math.min(.001,part.length/2);
+ const along=Math.max(inset,Math.min(part.length-inset,part.length/2+shift));
+ const distance=parts.slice(0,pos.segment).reduce((sum,s)=>sum+s.length,0)+along;
+ return {pos,distance};
+}
+function rebaseCaption(edge,points,pos,distance){
+ const route=Core.pathData(points),parts=Core.routeSegments(route);
+ if(!parts.length)return;
+ let index=0;
+ while(index<parts.length-1&&distance>parts[index].length){
+  distance-=parts[index++].length;
+ }
+ if(edge.labelCentered!==false){
+  // A decision result can be pinned to the far side of the junction. If
+  // the outgoing half has no parallel segment, keep its original rotation
+  // until the halves are joined or the user explicitly picks a new segment.
+  if(parts[index].vertical!==!!pos.angle||edge.junctionLabelAngle!==undefined){
+   let best=Infinity;
+   for(const part of parts){
+    if(part.vertical!==!!pos.angle)continue;
+    const point=Core.nearestRoutePoint([part.a,part.b],pos);
+    if(point&&point.distance<best){best=point.distance;index=part.index}
+   }
+  }
+  edge.labelSegment=index;
+ }
+ delete edge.junctionLabelAngle;
+ const origin=Core.labelPlacement({...edge,labelOffsetX:0,labelOffsetY:0},route);
+ if(origin.angle!==pos.angle)edge.junctionLabelAngle=pos.angle;
+ for(const [key,delta] of [['labelOffsetX',pos.x-origin.x],['labelOffsetY',pos.y-origin.y]]){
+  if(Math.abs(delta)<.00001)delete edge[key];
+  else edge[key]=delta;
+ }
+}
 Core.splitConnectionAt=function(pg,edge,points,tap,junction){
  const index=pg.edges.indexOf(edge);
  if(index<0)return null;
@@ -2562,8 +2625,24 @@ Core.splitConnectionAt=function(pg,edge,points,tap,junction){
  const last={...edge,source:junction.id,sourcePort:Core.junctionSide(tap,lastPoints[1]),startDot:false,arrowStart:false};
  delete first.targetPortOffset;delete last.sourcePortOffset;
  const continuation=backwards?first:last;
- continuation.id=Core.uid('edge');continuation.label='';
- for(const key of ['decisionResult','labelDisplay','labelSegment','labelOffsetX','labelOffsetY','labelAlign'])delete continuation[key];
+ continuation.id=Core.uid('edge');
+ const source=pg.nodes.find(n=>n.id===edge.source);
+ const anchor=positionedCaption(edge,points);
+ let caption=backwards?last:first;
+ // A decision result must stay on the edge leaving its decision, even
+ // when the user has dragged the displayed text beyond the new point.
+ if(source?.type==='decision')caption=first;
+ if(anchor){
+  const cut=routeLength(firstPoints);
+  if(source?.type!=='decision')caption=anchor.distance>cut?last:first;
+  rebaseCaption(caption,caption===first?firstPoints:lastPoints,anchor.pos,
+   caption===first?anchor.distance:anchor.distance-cut);
+  if(caption===first&&anchor.distance>cut&&caption.labelCentered!==false)
+   caption.junctionLabelAngle=anchor.pos.angle;
+ }
+ const blank=caption===first?last:first;
+ blank.label='';
+ for(const key of ['decisionResult','labelDisplay','labelSegment','junctionLabelAngle','labelOffsetX','labelOffsetY','labelAlign','labelRuns'])delete blank[key];
  for(const [part,path] of [[first,firstPoints],[last,lastPoints]]){
   if(backwards)part.parentRole='target';
   delete part.waypoints;
@@ -2571,7 +2650,6 @@ Core.splitConnectionAt=function(pg,edge,points,tap,junction){
   storeJunctionRoute(part,path);
  }
  junction.primaryEdges=[first.id,last.id];
- delete continuation.labelRuns;
  pg.edges.splice(index,1,first,last);
  return [first,last];
 };
@@ -2608,6 +2686,12 @@ Core.removeJunctionFromLine=function(pg,id,routes){
   sourcePortOffset:first[startForward?'sourcePortOffset':'targetPortOffset'],targetPortOffset:last[endForward?'targetPortOffset':'sourcePortOffset'],
   startDot:!!first[startForward?'startDot':'endDot'],endDot:!!last[endForward?'endDot':'startDot'],
   arrowStart:!!first[startForward?'arrowStart':'arrow'],arrow:!!last[endForward?'arrow':'arrowStart']};
+ const part=caption===first?a:b,placement=positionedCaption(caption,part);
+ if(placement){
+  const forward=caption===first?startForward:endForward;
+  const along=forward?placement.distance:routeLength(part)-placement.distance;
+  rebaseCaption(edge,points,placement.pos,along+(caption===first?0:routeLength(a)));
+ }
  delete edge.waypoints;
  if(edge.style==='straight'&&points.length>2)edge.style='orthogonal';
  if(edge.style==='straight'){
@@ -2783,6 +2867,7 @@ Core.validatePresentation=function(project){
     edge.manualRoute.some(point=>!point||!['dx','dy'].every(key=>Number.isFinite(point[key])&&Math.abs(point[key])<=2e7))))throw Error('Некорректные точки ручного маршрута');
    if(edge.labelFill!==undefined&&edge.labelFill!=='transparent'&&(typeof edge.labelFill!=='string'||!/^#[0-9a-f]{6}$/i.test(edge.labelFill)))throw Error('Некорректный фон подписи связи');
    if(edge.labelAlign!==undefined&&!['left','center','right'].includes(edge.labelAlign))throw Error('Некорректное выравнивание подписи связи');
+   if(edge.junctionLabelAngle!==undefined&&![0,-90].includes(edge.junctionLabelAngle))throw Error('Некорректный угол подписи у узла связи');
    if(edge.labelDisplay!==undefined&&!['text','check','cross'].includes(edge.labelDisplay))throw Error('Некорректный вид подписи связи');
    if(edge.decisionResult!==undefined&&!['yes','no','custom'].includes(edge.decisionResult))throw Error('Некорректный результат условия');
   }
@@ -3595,7 +3680,7 @@ Core.insertBlockOnRoute=function(pg,edge,points,node){
  delete first.targetPortOffset;delete last.sourcePortOffset;
  const next=backwards?first:last;
  next.id=Core.uid('edge');next.label='';
- for(const key of ['decisionResult','labelDisplay','labelSegment','labelOffsetX','labelOffsetY','labelAlign','labelRuns'])delete next[key];
+ for(const key of ['decisionResult','labelDisplay','labelSegment','junctionLabelAngle','labelOffsetX','labelOffsetY','labelAlign','labelRuns'])delete next[key];
  for(const part of [first,last]){
   delete part.waypoints;delete part.manualRoute;delete part.manualRouteMode;
   if(backwards)part.parentRole='target';

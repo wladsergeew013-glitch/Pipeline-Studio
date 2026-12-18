@@ -1,4 +1,5 @@
 """Version shared by the server, standalone editor, and release tools."""
+import json
 import re
 from pathlib import Path
 
@@ -24,5 +25,21 @@ def read_editor_script(static_dir, version):
     icons = (static_dir / 'software-icons.js').read_text('utf-8')
     revisions = (static_dir / 'file-revisions.js').read_text('utf-8')
     archive = (static_dir / 'project-zip.js').read_text('utf-8')
+    terms = (static_dir / 'ru-words.txt').read_text('utf-8-sig').split()
+    if any(not re.fullmatch('[а-яА-ЯёЁ]{1,64}', word) for word in terms):
+        raise ValueError('ru-words.txt must contain individual Russian words')
+    spelling = '\n'.join([
+        (static_dir / 'ru-dictionary.js').read_text('utf-8'),
+        'const STUDIO_SHARED_WORDS=' + json.dumps(terms, ensure_ascii=False) + ';',
+        (static_dir / 'proofreading.js').read_text('utf-8'),
+    ])
+    checklist = (static_dir / 'acceptance.html').read_text('utf-8')
+    components = '\n'.join([
+        'const STUDIO_ACCEPTANCE_HTML=' + json.dumps(checklist, ensure_ascii=False).replace('<', '\\u003c') + ';',
+        (static_dir / 'acceptance.js').read_text('utf-8'),
+        (static_dir / 'pdfjs-bundle.js').read_text('utf-8'),
+        (static_dir / 'pdf-fragments.js').read_text('utf-8'),
+        (static_dir / 'terms.js').read_text('utf-8'),
+    ])
     editor = render_editor_script((static_dir / 'app.js').read_text('utf-8'), version)
-    return "'use strict';\n" + importer + '\n' + icons + '\n' + revisions + '\n' + archive + '\n' + editor
+    return "'use strict';\n" + importer + '\n' + icons + '\n' + revisions + '\n' + archive + '\n' + spelling + '\n' + components + '\n' + editor
