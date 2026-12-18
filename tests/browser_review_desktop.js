@@ -17,7 +17,9 @@ function samplePDF(){
  const app=await launchTestDesktop(path.join(base,'profile'),{cwd:base,args:[path.basename(startup)]});
  try{
   const p=await app.firstWindow();p.on('pageerror',e=>errors.push(e.message));p.setDefaultTimeout(15000);
-  await p.waitForFunction(()=>Studio.state.project?.title==='STARTUP DOCUMENT'&&!Studio.state.home);check('N13 packaged fresh startup opens its command-line document after editor initialization',await p.evaluate(()=>Studio.state.project.title==='STARTUP DOCUMENT'));await p.evaluate(()=>Studio.closeProject());
+  // Electron can expose the first window before the editor script is loaded.
+  await p.waitForFunction(()=>window.Studio?.state?.project?.title==='STARTUP DOCUMENT'&&!window.Studio.state.home);
+  check('N13 packaged fresh startup opens its command-line document after editor initialization',await p.evaluate(()=>Studio.state.project.title==='STARTUP DOCUMENT'));await p.evaluate(()=>Studio.closeProject());
   await p.waitForSelector('#home-new');check('Packaged application and editor both report '+version,(await app.evaluate(({app})=>app.getVersion()))===version&&(await p.locator('.version-tag').innerText())===version);
   const recentKey=await p.locator('[data-recent]').getAttribute('data-recent');
   await p.evaluate(()=>new Promise((resolve,reject)=>{
