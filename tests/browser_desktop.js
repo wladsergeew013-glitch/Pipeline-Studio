@@ -25,6 +25,21 @@ try{
  await settings.locator('[data-close]').click();
  await app.evaluate(({dialog,shell},{source,files})=>{global.studioQA={queue:[source,...files],opened:[]};dialog.showOpenDialog=async(_win,options)=>{global.studioQA.filters=options.filters;const next=global.studioQA.queue.shift();return next?{canceled:false,filePaths:[next]}:{canceled:true,filePaths:[]}};shell.openPath=async p=>{global.studioQA.opened.push({p,folder:false});return ''};shell.showItemInFolder=p=>global.studioQA.opened.push({p,folder:true});},{source,files});
  await p.locator('#home-open').click();await p.waitForSelector('#stage');check('Desktop import records exact authoring HTML and keeps it editable',await p.evaluate(()=>!Studio.state.readOnly&&!!Studio.document.nativeDigest&&Studio.document.nativePath)===source);
+ for(const nested of [false,true]){
+  const item=nested?'#program-office':'.document-menu [data-action=application-settings]';
+  await p.evaluate(()=>Studio.projectMenu());
+  if(nested)await p.click('.document-menu [data-action=interface-settings]');
+  for(const exit of ['close','escape','save']){
+   await p.click(item);
+   await p.waitForSelector('#office-viewer');
+   if(exit==='escape')await p.keyboard.press('Escape');
+   else await p.click(exit==='save'?'#office-viewer-save':'.modal [data-close]');
+   await p.waitForSelector(item);
+   check('Office preferences return to '+(nested?'program settings':'document menu')+' via '+exit,await p.locator(item).evaluate(el=>el===document.activeElement));
+  }
+  if(nested){await p.keyboard.press('Escape');await p.waitForSelector('.document-menu')}
+  await p.keyboard.press('Escape');
+ }
  check('Document picker separates Studio and draw.io formats',await app.evaluate(()=>{const formats=global.studioQA.filters.map(f=>f.extensions.join(','));
   return formats.includes('html,htm,json')&&formats.includes('drawio,xml')&&formats.includes('html,htm,json,drawio,xml');}));
  await p.evaluate(()=>Studio.action('menu'));
@@ -87,6 +102,9 @@ try{
   const url=await viewer.locator('iframe').getAttribute('src');previewURLs.push(url);
   check('Bundled LibreOffice generates a real PDF for '+path.extname(original),fs.readFileSync(fileURLToPath(url)).subarray(0,5).toString()==='%PDF-'&&fs.readFileSync(original).equals(before));
   if(index===0){
+   await viewer.frameLocator('iframe').locator('article canvas').first().waitFor();
+   const percent=viewer.locator('#pdf-view-zoom');
+   await percent.fill('161');await percent.press('Enter');
    const initial=await viewer.boundingBox(),grip=await viewer.locator('.dialog-size-grip').boundingBox();
    check('Word preview fills the window and gives the page all space below the header',await viewer.evaluate(dialog=>{
     const frame=dialog.querySelector('iframe').getBoundingClientRect(),box=dialog.getBoundingClientRect();
@@ -118,11 +136,13 @@ try{
    await p.mouse.move(nextGrip.x+8,nextGrip.y+8);await p.mouse.down();
    await p.mouse.move(nextGrip.x+8-(resized.width-500),nextGrip.y+8,{steps:6});await p.mouse.up();
    await p.waitForFunction(()=>!document.querySelector('.office-preview-dialog.modal-dragging'));
-   check('The preview commands wrap below the title and close button in a narrow dialog',await viewer.evaluate(dialog=>{
+   check('Narrow previews keep the file actions before Close and wrap PDF navigation below',await viewer.evaluate(dialog=>{
     const actions=dialog.querySelector('.preview-actions').getBoundingClientRect();
     const close=dialog.querySelector('[data-close]').getBoundingClientRect();
     const box=dialog.getBoundingClientRect();
-    return box.width<=502&&actions.top>=close.bottom&&actions.left>=box.left&&actions.right<=box.right;
+    const navigation=dialog.querySelector('.pdf-navigation').getBoundingClientRect();
+    return box.width<=502&&navigation.top>=close.bottom&&actions.left>=box.left&&actions.right<=close.left&&
+      navigation.left>=box.left&&navigation.right<=box.right;
    }));
    wordPreviewSize=await viewer.boundingBox();
   }else{
@@ -140,6 +160,8 @@ try{
  const file=files[1],id=office[0];
  const openWord=async()=>{await p.locator('[data-mopen="'+id+'"]').click();const frame=p.locator('.office-preview-dialog iframe');await frame.waitFor({timeout:95000});return frame.getAttribute('src')};
  check('An unchanged Office file reuses its PDF preview',await openWord()===previewURLs[0]);
+ await p.frameLocator('.office-preview-dialog iframe').locator('article canvas').first().waitFor();
+ check('The generated Word preview also remembers its own zoom',await p.inputValue('#pdf-view-zoom')==='161%');
  const reopened=await p.locator('.office-preview-dialog').boundingBox();
  check('The Word source also restores its window after viewing other Office files',reopened.width===wordPreviewSize.width&&reopened.height===wordPreviewSize.height);
  await p.keyboard.press('Escape');

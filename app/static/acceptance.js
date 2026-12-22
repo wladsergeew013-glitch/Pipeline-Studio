@@ -15,8 +15,7 @@ function settingsChild(open,button=document.activeElement){
  };
 }
 
-// One user-picked file per Studio profile. Only its data is used. Scripts and
-// markup from disk never run in the settings window.
+// Reuse the trusted bundled UI for all sources. Never run scripts from disk.
 const StudioAcceptance=(()=>{
  const key='studio:acceptance:file',limit=5*1024*1024;
  const marker=/<script type="application\/json" id="data">([\s\S]*?)<[/]script>/;
@@ -63,6 +62,43 @@ const StudioAcceptance=(()=>{
    }catch(e){await stream.abort().catch(()=>{});throw e}
   }};
  }
+ async function browserList(){
+  const storage='studio:acceptance:marks';
+  const tasks=read(STUDIO_ACCEPTANCE_HTML);
+  const stored=await dbGet(storage);
+  let revision=stored?.revision||0;
+  const marks=new Map(stored?.marks);
+  for(const t of tasks){
+   const value=marks.get(t.id);
+   if(value&&valid(value[0],value[1]))[t.status,t.note]=value;
+  }
+  return {tasks,name:'Общий чек-лист для всех проектов',browser:true,async save(values){
+   if(!DB)throw Error('Хранилище недоступно. Скачайте копию с отметками.');
+   tasks.forEach((t,i)=>marks.set(t.id,values[i]));
+   await new Promise((resolve,reject)=>{
+    const tx=DB.transaction('store','readwrite'),store=tx.objectStore('store');
+    const req=store.get(storage);
+    req.onsuccess=()=>{
+     if((req.result?.revision||0)!==revision){
+      reject(Error('Отметки изменены в другой вкладке. Скачайте копию и откройте чек-лист заново.'));
+      tx.abort();return;
+     }
+     store.put({revision:revision+1,marks:[...marks]},storage);
+    };
+    tx.oncomplete=resolve;
+    tx.onabort=()=>reject(tx.error||Error('Не удалось записать отметки.'));
+   });
+   revision++;
+  }};
+ }
+ async function currentList(){
+  if(!desktopAvailable())return browserList();
+  const file=await nativeCall('default-checklist');
+  return {tasks:file.tasks,name:file.nativePath,async save(values){
+   const next=await nativeCall('save-default-checklist',{digest:file.digest,values});
+   file.digest=next.digest;
+  }};
+ }
  async function choose(){
   if(desktopAvailable()){
    const info=await nativeCall('pick-document',{format:'checklist'});
@@ -73,33 +109,61 @@ const StudioAcceptance=(()=>{
   }else throw Error('Для записи в тот же файл используйте настольную Studio или браузер с доступом к файлам.');
  }
  function dialog(){
-  const content=modal('Приёмка Pipeline Studio',`<div class="acceptance-bar">
-   <button id="accept-pick">${uiIcon('folder')} Выбрать HTML…</button>
-   <span id="accept-path">Один чек-лист для всех проектов</span>
+  const content=modal('Приёмка Pipeline Studio · '+RELEASE,`<div class="acceptance-bar">
+   <span id="accept-path">Открываю чек-лист…</span>
+   <span id="accept-info" role="status"></span>
+   <button id="accept-default" hidden>К основному</button>
+   <button id="accept-pick">${uiIcon('folder')} Другой файл…</button>
    <button id="accept-save" hidden>Сохранить</button>
-  </div><div id="accept-info" role="status">Укажите «Checklist.html». Studio запомнит файл на этом устройстве.</div>
+  </div>
   <iframe title="Чек-лист приёмки" id="accept-sheet" sandbox="allow-scripts allow-downloads" hidden></iframe>`);
   const win=content.parentElement,frame=$('#accept-sheet'),info=$('#accept-info'),pick=$('#accept-pick'),button=$('#accept-save');
+  const reset=$('#accept-default');
+  pick.hidden=!desktopAvailable()&&!window.showOpenFilePicker;
   let file,version=0,saved=0,busy=false,timer,closing=false;
   const dirty=()=>saved!==version;
   const status=(msg,err=false)=>{info.textContent=msg;info.classList.toggle('is-error',err)};
-  async function load(select){
+  async function load(mode){
    if(busy||dirty())return;
-   busy=true;pick.disabled=true;
+   busy=pick.disabled=reset.disabled=true;
+   let warning='';
    try{
-    const ref=select?await choose():await dbGet(key);
-    if(!ref||!content.isConnected)return;
-    const next=await connect(ref);
-    if(!content.isConnected)return;
+    let ref,next;
+    if(mode==='choose'){
+     ref=await choose();
+     if(!ref)return;
+     next=await connect(ref);
+    }else if(mode==='open'){
+     try{
+      ref=await dbGet(key);
+      if(ref){
+       if(ref.handle?.queryPermission&&await ref.handle.queryPermission({mode:'readwrite'})!=='granted')throw Error();
+       next=await connect(ref);
+      }
+     }catch{warning='Прежний файл недоступен. Открыт основной чек-лист.'}
+    }
+    const custom=!!next;
+    if(!next){
+     try{next=await currentList()}
+     catch(e){
+      next=await browserList();
+      warning='Основной файл недоступен. Открыта отдельная копия в профиле. '+e.message;
+     }
+    }
+    if(!content.isConnected||dirty())return;
     file=next;
     $('#accept-path').textContent=$('#accept-path').title=file.name;
-    pick.innerHTML=uiIcon('folder')+' Другой файл…';
+    reset.hidden=!custom;
     frame.hidden=button.hidden=false;
     frame.srcdoc=fill(STUDIO_ACCEPTANCE_HTML,file.tasks);
-    status('Автосохранение в файл включено.');
-    if(select)try{await dbPut(key,ref)}catch{status('Файл доступен до закрытия приложения.')}
+    if(file.browser&&!DB)warning='Доступно только скачивание копии.';
+    status(warning||(file.browser?'Автосохранение в браузере':'Автосохранение в файл'),!!warning);
+    if(mode!=='open')try{await dbPut(key,ref||null)}catch{status('Выбор действует до закрытия приложения.')}
    }catch(e){if(e.name!=='AbortError')status(e.message,true)}
-   finally{busy=false;pick.disabled=false}
+   finally{
+    busy=false;pick.disabled=reset.disabled=dirty();
+    if(dirty())flush();
+   }
   }
   async function flush(){
    clearTimeout(timer);
@@ -111,11 +175,11 @@ const StudioAcceptance=(()=>{
     status('Сохраняю…');
     await file.save(file.tasks.map(t=>[t.status,t.note||'']),file.tasks);
     saved=pending;success=true;
-    status('Записано в файл · '+new Date().toLocaleTimeString('ru'));
+    status((file.browser?'Записано в браузере · ':'Записано в файл · ')+new Date().toLocaleTimeString('ru'));
    }catch(e){closing=false;status(e.message,true)}
    finally{
     busy=button.disabled=false;
-    pick.disabled=dirty();
+    pick.disabled=reset.disabled=dirty();
     if(success&&dirty())flush();
     else if(success&&closing&&content.isConnected)closeModal();
    }
@@ -128,7 +192,7 @@ const StudioAcceptance=(()=>{
    const v=e.data.values;
    if(!Array.isArray(v)||v.length!==file.tasks.length||!v.every(a=>Array.isArray(a)&&valid(a[0],a[1])))return;
    file.tasks.forEach((t,i)=>{[t.status,t.note]=v[i]});
-   version++;pick.disabled=true;status('Изменения ожидают записи…');
+   version++;pick.disabled=reset.disabled=true;status('Изменения ожидают записи…');
    clearTimeout(timer);timer=setTimeout(flush,350);
   }
   function leave(e){if(dirty()){e.preventDefault();e.returnValue=''}}
@@ -136,8 +200,8 @@ const StudioAcceptance=(()=>{
   window.addEventListener('beforeunload',leave);
   currentModal.onDispose=()=>{clearTimeout(timer);window.removeEventListener('message',message);window.removeEventListener('beforeunload',leave)};
   guardDraftClose(win,dirty,()=>{closing=true;flush()});
-  button.onclick=flush;pick.onclick=()=>load(true);
-  load(false);
+  button.onclick=flush;pick.onclick=()=>load('choose');reset.onclick=()=>load('default');
+  load('open');
  }
  return {dialog};
 })();

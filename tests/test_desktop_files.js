@@ -5,6 +5,25 @@ const base=fs.mkdtempSync(path.join(B,'qa/desktop-unit-')),root=path.join(base,'
 const checks=[],ok=(name,value)=>{assert(value,name);checks.push(name);console.log('PASS',name)},reject=async fn=>{try{await fn();return false}catch{return true}};
 (async()=>{try{
  const original=path.join(root,'Оригинал.docx');fs.writeFileSync(original,'original bytes');let chosen=original;const opens=[],state=path.join(base,'private.json'),config={root,state,picker:async()=>chosen,opener:async(p,folder)=>opens.push({p,folder})},bridge=new FileBridge(config);
+ const template=path.join(root,'..','bundled.html'),profileFile=path.join(base,'Checklist.html');
+ const shell=fs.readFileSync(path.join(B,'app/static/acceptance.html'),'utf8');
+ const task=id=>({id,title:'Проверка '+id,text:'Текст',status:'todo',note:''});
+ const checklist=rows=>shell.replace('id="data">[]','id="data">'+JSON.stringify(rows));
+ fs.writeFileSync(template,checklist([task('2'),task('1')]));
+ const profileBridge=new FileBridge({...config,checklist:template});
+ const initial=await profileBridge.command('default-checklist',{nativePath:original});
+ assert.equal(initial.nativePath,fs.realpathSync(profileFile));
+ ok('Automatic checklist grants no access to the profile',await reject(()=>profileBridge.command('read-document',{nativePath:profileFile})));
+ const save={digest:initial.digest,values:[['partial','Заметка'],['done','']]};
+ await profileBridge.command('save-default-checklist',save);
+ fs.writeFileSync(template,checklist([task('1'),task('3'),{...task('2'),text:'Новый текст'}]));
+ const updated=await profileBridge.command('default-checklist');
+ assert.deepEqual(updated.tasks.map(t=>[t.id,t.status,t.note]),[['1','done',''],['3','todo',''],['2','partial','Заметка']]);
+ ok('Checklist upgrade preserves marks by ID',updated.tasks[2].text==='Новый текст');
+ fs.appendFileSync(profileFile,' ');
+ ok('Default checklist detects outside changes',await reject(()=>profileBridge.command('save-default-checklist',{digest:updated.digest,values:updated.tasks.map(t=>[t.status,t.note])})));
+ fs.writeFileSync(profileFile,'invalid');
+ ok('An invalid checklist is never overwritten',await reject(()=>profileBridge.command('default-checklist'))&&fs.readFileSync(profileFile,'utf8')==='invalid');
  const meta=await bridge.command('pick',{});ok('Desktop picker preserves absolute Unicode path',meta.nativePath===original&&meta.filename==='Оригинал.docx');ok('Desktop selection does not copy file contents',fs.readdirSync(root).length===1&&fs.readFileSync(original,'utf8')==='original bytes');ok('Desktop metadata exposes actual file URL',meta.fileURL.startsWith('file:')&&!meta.fileURL.startsWith('http'));
  await bridge.command('open',{nativePath:original});ok('Desktop open passes exact original to Windows',opens.at(-1).p===original&&!opens.at(-1).folder);await bridge.command('folder',{nativePath:original});ok('Desktop Explorer selects exact original',opens.at(-1).folder&&opens.at(-1).p===original);
  const moved=path.join(root,'Moved.docx');fs.renameSync(original,moved);ok('Desktop availability detects movement after earlier access',(await bridge.command('stat',{nativePath:original})).state==='missing');ok('Desktop cannot open a missing original',await reject(()=>bridge.command('open',{nativePath:original})));fs.renameSync(moved,original);

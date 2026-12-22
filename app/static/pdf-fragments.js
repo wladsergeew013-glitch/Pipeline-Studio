@@ -21,10 +21,10 @@ const PdfFragments=(()=>{
   return library;
  }
  async function bytes(m){
-  const pdf=m.previewMaterial?mat(m.previewMaterial):m;
+  const pdf=m.previewMaterial&&!DOC.pdfCopies?.has(m.id)?mat(m.previewMaterial):m;
   if(!pdf)throw Error('PDF-предпросмотр недоступен.');
   const preview=pdf===m&&m.kind!=='pdf';
-  if(preview&&!m.previewPath&&!m.previewNativePath&&!m.previewAsset&&!m.previewURL){
+  if(preview&&!DOC.pdfCopies?.has(m.id)&&!m.previewPath&&!m.previewNativePath&&!m.previewAsset&&!m.previewURL){
    if(desktopAvailable()&&canPreviewOffice(m))return new Uint8Array(await nativeCall('read-office-pdf',nativeSource(m)));
    throw Error('Укажите PDF-предпросмотр документа.');
   }
@@ -183,7 +183,8 @@ const PdfFragments=(()=>{
   const slot=context.slot||'',spot=get(node,m.id,'',slot),head=$('.modal-head .preview-actions');
   if(!head)return;
   if(!S.readOnly&&!node.editLocked){
-   const b=document.createElement('button');b.textContent=spot?'Изменить место':'Указать место';
+   const b=document.createElement('button'),label=spot?'Изменить место':'Указать место';
+   b.innerHTML=uiIcon('pdfLocation')+'<span>'+label+'</span>';b.title=label;b.setAttribute('aria-label',label);
    b.id='pdf-link-position';head.prepend(b);
    b.onclick=()=>choose(m,spot,next=>{
     change(()=>set(node,m.id,'',slot,next));
@@ -195,7 +196,8 @@ const PdfFragments=(()=>{
  function focus(spot,m,showPage=false){
   const frame=$('.modal iframe');
   if(!frame||!Number.isSafeInteger(spot.page)||spot.page<1)return;
-  frame.src=frame.src.split('#')[0]+'#page='+spot.page;
+  if(currentModal.pdfPage)currentModal.pdfPage(spot.page);
+  else frame.src=frame.src.split('#')[0]+'#page='+spot.page;
   if(!spot.rect||showPage)return;
   const panel=document.createElement('div');panel.className='pdf-target-panel';
   panel.innerHTML=`<div>${unit(m)} ${spot.page} · Сохранённый фрагмент <button>Показать документ</button></div>`;
@@ -204,5 +206,5 @@ const PdfFragments=(()=>{
   frame.parentElement.append(panel);frame.hidden=true;
   $('button',panel).onclick=()=>{frame.hidden=false;panel.remove()};
  }
- return {get,set,choose,owner,attach,focus,supported,unit,thumbnail,picture,engine};
+ return {get,set,choose,owner,attach,focus,supported,unit,thumbnail,picture,engine,bytes};
 })();

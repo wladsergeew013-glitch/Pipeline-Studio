@@ -101,6 +101,18 @@ async function checkSourceLeader(){
  const block=p.locator('#nodes [data-node=block]'),badge=block.locator('.material-badges'),line=p.locator('[data-source-leader=block] .source-leader-line');
  const model=()=>p.evaluate(()=>{const pg=Studio.state.project.pages[0],node=pg.nodes.find(n=>n.id==='block');return {anchor:node.materialBadgeAnchor,style:node.materialBadgeLineStyle,links:pg.edges.length};});
  const begin=async()=>{await badge.click({button:'right'});await p.locator('[data-badge-command=leader]').click();};
+ await p.evaluate(()=>Studio.change(()=>{
+  const n=Studio.state.project.pages[0].nodes.find(n=>n.id==='block');
+  n.materialBadgeMode='table';n.materialBadgeAnchor={x:1,y:.5};
+  n.materialBadgePosition={x:n.w+80,y:0};
+ }));
+ const port=block.locator('.port[data-port=right]').first();
+ await port.hover();
+ check('The right port receives pointer events above a source line at the same point',await port.evaluate(el=>{
+  const r=el.getBoundingClientRect();
+  return document.elementFromPoint(r.left+r.width/2,r.top+r.height/2).closest('.port')===el;
+ })&&await p.locator('#source-grips circle,#source-leaders circle').count()===0);
+ await reset();
  const before=await model(),box=await block.boundingBox();
  await begin();await p.mouse.move(box.x+box.width*.34,box.y+2);
  await p.keyboard.press('Escape');
@@ -108,6 +120,7 @@ async function checkSourceLeader(){
  await begin();await p.mouse.click(box.x+box.width*.34,box.y+2);
  const first=await model();
  check('The source badge attaches to a point between the ports without changing the links',first.links===before.links&&Math.abs(first.anchor.x-.34)<.02&&first.anchor.y<.03&&await line.count()===1);
+ check('The attachment has no permanent dot over the connection port',await p.locator('[data-source-leader=block] circle').count()===0);
  await badge.focus();const grab=p.locator('[data-source-anchor=block]'),grip=await grab.boundingBox();
  const x=grip.x+grip.width/2,y=grip.y+grip.height/2;
  await p.mouse.move(x,y);await p.mouse.down();await p.mouse.move(box.x+box.width-1,box.y+box.height*.65,{steps:10});await p.mouse.up();

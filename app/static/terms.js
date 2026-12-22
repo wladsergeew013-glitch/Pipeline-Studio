@@ -267,26 +267,33 @@ const StudioTerms=(()=>{
  function setup(content,message){
   const project=S.project,items=C.clone(terms()),original=JSON.stringify(items);
   const sources=project.materials.filter(m=>!m.target);
-  content.innerHTML=`<div class="term-layout">
-   <div class="term-rail">
-    <div class="term-sections"><button id="term-full">Термины</button><button id="term-short">Сокращения</button></div>
-    <input type="search" id="term-query" placeholder="Поиск по глоссарию" aria-label="Поиск по глоссарию">
-    <div id="term-list"></div>
-    <button id="term-new">${uiIcon('addSource')} Добавить</button>
-    <div class="term-files"><button id="term-load">${uiIcon('folder')} Импорт</button><button id="term-export">${uiIcon('saveAs')} Экспорт</button></div>
+  content.innerHTML=`<div class="term-toolbar" role="group" aria-label="Команды глоссария">
+    <button id="term-new"><span aria-hidden="true">＋</span>Новая запись</button>
+    <button id="term-load" title="Загрузить глоссарий JSON">${uiIcon('folder')}Импорт</button>
+    <button id="term-export" title="Скачать глоссарий JSON">${uiIcon('download')}Экспорт</button>
+    <button id="term-remove" title="Удалить запись" aria-label="Удалить запись">${uiIcon('trash')}</button>
     <input id="term-file" type="file" accept=".json" hidden>
    </div>
-   <div class="term-form">
-    <label class="field" id="term-link-field">Связать с термином<select id="term-link"></select></label>
-    <label class="field">Термин<input id="term-name" maxlength="250" list="term-words" autocomplete="off" placeholder="Полное название"></label>
-    <label class="field">Сокращение<input id="term-alias" maxlength="80" list="term-words" autocomplete="off" placeholder="Если используется"></label>
-    <datalist id="term-words"></datalist>
-    <label class="field">Определение<textarea id="term-definition" maxlength="4000" rows="4" placeholder="Что означает термин в этой схеме"></textarea></label>
-    <div id="term-sources"></div>
-    <button id="term-add-source">${uiIcon('addSource')} Добавить источник</button>
-    <div class="term-example"><small>При наведении</small><div></div></div>
-    <button id="term-remove">${uiIcon('trash')} Удалить карточку</button>
-   </div></div>`;
+   <div class="term-layout">
+    <div class="term-rail">
+     <div class="term-sections"><button id="term-full">Термины</button><button id="term-short">Сокращения</button></div>
+     <label class="term-search">${uiIcon('search')}<input type="search" id="term-query" placeholder="Поиск" aria-label="Поиск по глоссарию"></label>
+     <div id="term-list"></div>
+    </div>
+    <div class="term-form">
+     <label class="field" id="term-link-field">Связать с термином<select id="term-link"></select></label>
+     <div class="term-names">
+      <label class="field">Термин<textarea rows="1" id="term-name" maxlength="250" autocomplete="off" placeholder="Полное название"></textarea></label>
+      <label class="field">Сокращение<input id="term-alias" maxlength="80" autocomplete="off" placeholder="Если есть"></label>
+     </div>
+     <label class="field">Определение<textarea id="term-definition" maxlength="4000" rows="4" placeholder="Что означает термин в этой схеме"></textarea></label>
+     <section class="term-source-section">
+      <header><span>Источники</span><button id="term-add-source"><span aria-hidden="true">＋</span> Добавить источник</button></header>
+      <div id="term-sources"></div>
+     </section>
+     <details class="term-example"><summary>Подсказка при наведении</summary><div></div></details>
+    </div>
+   </div>`;
   const name=$('#term-name'),alias=$('#term-alias'),definition=$('#term-definition');
   const query=$('#term-query'),list=$('#term-list'),link=$('#term-link'),rail=$('#term-short'),full=$('#term-full');
   let active,short=false;
@@ -297,7 +304,8 @@ const StudioTerms=(()=>{
    sample.innerHTML=t.name||t.short?summary(t,!!t.short):'Введите название и определение.';
    const more=$('button',sample);
    if(more)more.onclick=()=>{sample.textContent=t.definition||'Введите определение.'};
-   $('#term-link-field').hidden=!!active||!short&&!t.short;
+   $('.term-example',content).hidden=!t.name&&!t.short;
+   $('#term-link-field').hidden=!!active||(!short&&!t.short)||!items.some(item=>!item.short);
   }
   const sourceList=$('#term-sources');
   function addSource(ref={}){
@@ -319,7 +327,13 @@ const StudioTerms=(()=>{
    }
    select.onchange=()=>{el.spot=null;sync()};
    pick.onclick=()=>PdfFragments.choose(mat(select.value),el.spot,value=>{el.spot=value;sync()},'Общий фрагмент для термина');
-   $('.term-row-delete',el).onclick=()=>{el.remove();if(!sourceList.children.length)addSource();preview()};
+   $('.term-row-delete',el).onclick=()=>{
+    el.remove();
+    if(sourceList.firstElementChild){
+     $('select',sourceList).id='term-source';$('input',sourceList).id='term-location';
+    }
+    preview();
+   };
    location.oninput=preview;
    sync();
   }
@@ -347,7 +361,7 @@ const StudioTerms=(()=>{
     b.onclick=()=>{if(store())select(t)};
     list.append(b);
    }
-   if(!list.children.length)list.textContent=query.value?'Совпадений нет':short?'Здесь появятся сокращения.':'Добавьте первый термин.';
+   if(!list.children.length)list.textContent=query.value?'Совпадений нет':short?'Здесь появятся сокращения.':'Пока нет терминов.';
    link.replaceChildren(new Option('Новый термин',''));
    items.forEach((t,i)=>{if(!t.short)link.add(new Option(t.name,String(i)))});
   }
@@ -355,8 +369,9 @@ const StudioTerms=(()=>{
    active=t;name.value=t?.name||(!short?preset:'');alias.value=t?.short||(short?preset:'');
    definition.value=t?.definition||'';
    sourceList.replaceChildren();
-   if(t?.sources.length)t.sources.forEach(addSource);else addSource();
+   if(t?.sources.length)t.sources.forEach(addSource);
    $('#term-remove').hidden=!active;
+   $('#term-new').lastChild.textContent=short?'Новое сокращение':'Новый термин';
    message.textContent='';draw();preview();
   }
   function read(){
@@ -416,6 +431,7 @@ const StudioTerms=(()=>{
    items.splice(items.indexOf(active),1);select(labels()[0]);
    message.textContent='Карточка и её сокращение будут удалены после применения.';
   };
+  name.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();alias.focus()}};
   for(const field of [name,alias,definition])field.oninput=preview;
   query.oninput=draw;
   $('#term-load').onclick=()=>$('#term-file').click();

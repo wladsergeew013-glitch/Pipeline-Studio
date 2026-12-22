@@ -9,30 +9,60 @@ function portablePath(from,to){
  if(path.isAbsolute(relative)||(!windows&&relative.includes('\\')))return '';
  return relative.split(path.sep).join('/');
 }
-// Keep the file picker grant and the editor's atomic write queue. Only the
-// two editable fields in an existing checklist may change through this route.
-async function updateChecklist(file,{digest:expected,values}){
- const limit=5*1024*1024;
- const current=async()=>{
-  const stat=await fsp.stat(file);
-  if(!stat.isFile()||stat.size>limit)throw Error('Чек-лист недоступен или превышает 5 МБ.');
-  const bytes=await fsp.readFile(file);
-  if(digest(bytes)!==expected)throw Error('Файл изменился. Скачайте копию со своими отметками и заново откройте чек-лист.');
-  return bytes.toString('utf8');
- };
- const source=await current();
- const match=/<script type="application\/json" id="data">([\s\S]*?)<[/]script>/.exec(source);
+const checklistLimit=5*1024*1024;
+const checklistData=/<script type="application\/json" id="data">([\s\S]*?)<[/]script>/;
+function checklistTasks(source){
+ const match=checklistData.exec(source);
  if(!match||!source.includes('pipeline.acceptance.')||source.includes('id="pipeline-document"'))throw Error('Нужен HTML чек-листа Studio.');
  const tasks=JSON.parse(match[1]);
- if(!Array.isArray(tasks)||!Array.isArray(values)||tasks.length!==values.length)throw Error('Изменился состав проверок.');
+ if(!Array.isArray(tasks)||!tasks.length||tasks.length>2000||new Set(tasks.map(t=>t?.id)).size!==tasks.length||
+  tasks.some(t=>typeof t?.id!=='string'||!/^Д?\d+$/.test(t.id)||typeof t.title!=='string'||typeof t.text!=='string'||
+   !['done','todo','partial','redo'].includes(t.status)||typeof (t.note??'')!=='string'))throw Error('Некорректный список проверок.');
+ return tasks;
+}
+// The profile file is private. Resolve a preconfigured link before atomic
+// writes, without granting the renderer document access to the profile.
+async function profileChecklist(profile,template,save){
+ const target=path.join(profile,'Checklist.html');
+ const bundled=await fsp.readFile(template,'utf8');
+ if(!save){
+  try{await fsp.writeFile(target,bundled,{flag:'wx',mode:0o600})}
+  catch(error){if(error.code!=='EEXIST')throw error}
+ }
+ const file=await fsp.realpath(target);
+ if(!/\.html?$/i.test(file))throw Error('Нужен HTML чек-листа Studio.');
+ return accessChecklist(file,save,bundled);
+}
+async function accessChecklist(file,save,bundled){
+ const current=async()=>{
+  const stat=await fsp.stat(file);
+  if(!stat.isFile()||stat.size>checklistLimit)throw Error('Чек-лист недоступен или превышает 5 МБ.');
+  const bytes=await fsp.readFile(file);
+  if(save&&digest(bytes)!==save.digest)throw Error('Файл изменился. Скачайте копию со своими отметками и заново откройте чек-лист.');
+  return bytes;
+ };
+ const bytes=await current(),source=bytes.toString('utf8');
+ let tasks=checklistTasks(source);
+ if(bundled){
+  // Match by stable ID across releases, keeping older checks and notes.
+  const saved=new Map(tasks.map(t=>[t.id,t]));
+  tasks=checklistTasks(bundled).map(t=>{
+   const old=saved.get(t.id);saved.delete(t.id);
+   return old?{...t,status:old.status,note:old.note||''}:t;
+  });
+  tasks.push(...saved.values());
+ }
+ if(!save)return {tasks,digest:digest(bytes),nativePath:file};
+ const {values}=save;
+ if(!Array.isArray(values)||tasks.length!==values.length)throw Error('Изменился состав проверок.');
  tasks.forEach((t,i)=>{
   const v=values[i];
   if(!Array.isArray(v)||!['done','todo','partial','redo'].includes(v[0])||typeof v[1]!=='string'||typeof t?.title!=='string')throw Error('Некорректная отметка.');
   [t.status,t.note]=v;
  });
  const data=JSON.stringify(tasks).replaceAll('<','\\u003c');
- const next=source.replace(match[0],()=>match[0].replace(match[1],()=>data));
- if(Buffer.byteLength(next)>limit)throw Error('Чек-лист превышает 5 МБ.');
+ const next=(bundled||source).replace(checklistData,(tag,old)=>tag.replace(old,()=>data));
+ if(Buffer.byteLength(next)>checklistLimit)throw Error('Чек-лист превышает 5 МБ.');
  await writeAtomic(file,next,current);
  return {digest:digest(Buffer.from(next))};
 }
@@ -97,7 +127,8 @@ async function fileRevisions(file,{action,filename,text}){
  return {filename};
 }
 class FileBridge {
- constructor({root,state,picker,opener}){
+ constructor({root,state,picker,opener,checklist}){
+  this.checklist=checklist;
   this.root=canonical(root);this.state=state;this.picker=picker;this.opener=opener;
   const saved=readAccessState(state);
   this.grants=new Set(storedPaths(saved?.files));this.folders=new Set([this.root,...storedPaths(saved?.folders)]);
@@ -139,6 +170,10 @@ class FileBridge {
  async openURI(raw){const u=new URL(raw);if(u.protocol!=='pipelinestudio:'||u.hostname!=='open')throw Error('Некорректная ссылка Studio');const p=this.resolve({nativePath:u.searchParams.get('path')}),given=u.searchParams.get('key')||'',expected=this.signature(p);if(given.length!==expected.length||!crypto.timingSafeEqual(Buffer.from(given),Buffer.from(expected)))throw Error('Ссылка не принадлежит этой Studio. Откройте HTML в приложении и замените источник.');const action=u.searchParams.get('action')||'open';if(!['open','folder'].includes(action))throw Error('Неизвестная команда ссылки Studio');return this.command(action,{nativePath:p});}
  async command(route,data={}){
   if(!data||typeof data!=='object'||Array.isArray(data))throw Error('Некорректная команда');
+  if(route==='default-checklist'||route==='save-default-checklist'){
+   const run=()=>profileChecklist(path.dirname(this.state),this.checklist,route==='default-checklist'?null:data);
+   const job=this.saveQueue.then(run,run);this.saveQueue=job.catch(()=>{});return job;
+  }
   if(route==='pick-folder'){
    const chosen=await this.picker(route,data);if(!chosen)return {cancelled:true};
    const folder=canonical(chosen);if(!fs.statSync(folder).isDirectory())throw Error('Выберите папку с материалами');
@@ -171,7 +206,7 @@ class FileBridge {
   }
   if(route==='save-checklist'){
    if(!this.grants.has(key(p))||!/\.html?$/i.test(p))throw Error('Сначала выберите HTML чек-листа.');
-   const run=()=>updateChecklist(p,data);
+   const run=()=>accessChecklist(p,data);
    const job=this.saveQueue.then(run,run);this.saveQueue=job.catch(()=>{});return job;
   }
   if(route==='save'){

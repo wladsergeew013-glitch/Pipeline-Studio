@@ -62,7 +62,7 @@ textarea{display:block;width:100%;margin-top:6px;min-height:75px;resize:vertical
 <strong id="count" aria-live="polite"></strong>
 <div class="tools">
 <input id="search" type="search" placeholder="Номер, тема или замечание" aria-label="Поиск по номеру, теме или замечанию">
-<select id="group" aria-label="Группа проверок"><option value="all">Все группы</option><option value="focus">Для 0.7.99 · 14</option><option value="text">Проверка текста · 10</option><option value="base">Исходные · 71</option><option value="extra">Дополнения · 35</option></select>
+<select id="group" aria-label="Группа проверок"><option value="all">Все группы</option><option value="focus">Повторная проверка</option><option value="text">Проверка текста · 10</option><option value="base">Исходные · 71</option><option value="extra">Дополнения · 35</option></select>
 <div class="filters" role="group" aria-label="Статус"></div></div>
 <footer><span id="shown"></span><span id="saved" role="status"></span></footer>
 <div id="list"></div>
@@ -136,7 +136,7 @@ async function commit(){
 }
 if(embedded){
  write.hidden=true;
- $('#file-guide').textContent='Изменения записываются в подключённый файл.';
+ $('#file-guide').hidden=true;
  window.addEventListener('keydown',e=>{
   if(e.key==='Escape')parent.postMessage({kind:'checklist-close'},'*');
   if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='s'){

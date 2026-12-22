@@ -36,6 +36,7 @@ module.exports = platform => {
       'office-preview.cjs',
       'platform/*.cjs',
       'ui/Pipeline-Studio.html',
+      'ui/Checklist.html',
       'icon.ico',
       'icon.png'
     ],

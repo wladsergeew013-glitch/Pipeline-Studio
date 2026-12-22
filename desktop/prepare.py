@@ -7,7 +7,7 @@ import sys
 desktop = Path(__file__).resolve().parent
 root = desktop.parent
 sys.path.insert(0, str(root))
-from app.release import read_version
+from app.release import read_version, render_checklist
 
 version = read_version(root)
 if len(sys.argv) > 1 and sys.argv[1] != version:
@@ -20,5 +20,6 @@ if f"const RELEASE='{version}'" not in html.read_text('utf-8'):
 
 ui = desktop / 'ui'
 ui.mkdir(exist_ok=True)
+(ui / 'Checklist.html').write_text(render_checklist(root / 'app/static'), encoding='utf-8')
 shutil.copyfile(html, ui / 'Pipeline-Studio.html')
 print(f'Prepared desktop UI for {version}')

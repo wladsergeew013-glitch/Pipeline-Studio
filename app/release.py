@@ -20,6 +20,22 @@ def render_editor_script(source, version):
     return source.replace(RELEASE_MARKER, f"const RELEASE='{version}'", 1)
 
 
+def render_checklist(static_dir):
+    template = (static_dir / 'acceptance.html').read_text('utf-8')
+    tasks = json.loads((static_dir / 'acceptance-tasks.json').read_text('utf-8'))
+    if not tasks or len({t['id'] for t in tasks}) != len(tasks):
+        raise ValueError('Missing or duplicate acceptance task IDs')
+    for task in tasks:
+        if set(task) != {'id', 'title', 'text'} or not re.fullmatch(r'Д?[0-9]+', task['id']):
+            raise ValueError('Expected public task definitions without personal data')
+        task.update(status='todo', note='')
+    marker = 'id="data">[]'
+    if template.count(marker) != 1:
+        raise ValueError('Expected checklist data placeholder')
+    data = json.dumps(tasks, ensure_ascii=False, separators=(',', ':')).replace('<', '\\u003c')
+    return template.replace(marker, 'id="data">' + data)
+
+
 def read_editor_script(static_dir, version):
     importer = (static_dir / 'drawio.js').read_text('utf-8')
     icons = (static_dir / 'software-icons.js').read_text('utf-8')
@@ -33,12 +49,16 @@ def read_editor_script(static_dir, version):
         'const STUDIO_SHARED_WORDS=' + json.dumps(terms, ensure_ascii=False) + ';',
         (static_dir / 'proofreading.js').read_text('utf-8'),
     ])
-    checklist = (static_dir / 'acceptance.html').read_text('utf-8')
+    checklist = render_checklist(static_dir)
     components = '\n'.join([
         'const STUDIO_ACCEPTANCE_HTML=' + json.dumps(checklist, ensure_ascii=False).replace('<', '\\u003c') + ';',
         (static_dir / 'acceptance.js').read_text('utf-8'),
         (static_dir / 'pdfjs-bundle.js').read_text('utf-8'),
         (static_dir / 'pdf-fragments.js').read_text('utf-8'),
+        (static_dir / 'block-effects.js').read_text('utf-8'),
+        (static_dir / 'callouts.js').read_text('utf-8'),
+        (static_dir / 'print-edits.js').read_text('utf-8'),
+        (static_dir / 'pdf-preview.js').read_text('utf-8'),
         (static_dir / 'terms.js').read_text('utf-8'),
     ])
     editor = render_editor_script((static_dir / 'app.js').read_text('utf-8'), version)

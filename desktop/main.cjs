@@ -43,7 +43,7 @@ if(!app.requestSingleInstanceLock()){app.quit()}else{
   const bundledConverters=app.isPackaged?platform.bundledOfficeConverters(process.resourcesPath):[];
   const officePreview=createOfficePreview([...bundledConverters,...(platform.officeConverters||platform.officePrograms.libreoffice)],{bundled:bundledConverters});
   app.once('will-quit',()=>officePreview.close());
-  bridge=new FileBridge({root,state:path.join(profile,'file-access.json'),picker:async(route,data)=>{
+  bridge=new FileBridge({root,checklist:path.join(__dirname,'ui','Checklist.html'),state:path.join(profile,'file-access.json'),picker:async(route,data)=>{
    const directory=data.documentPath?path.dirname(data.documentPath):app.getPath('documents');
    if(route==='pick-folder'){
     const result=await dialog.showOpenDialog(win,{title:'Подключить папку материалов',defaultPath:directory,properties:['openDirectory']});
@@ -122,7 +122,7 @@ if(!app.requestSingleInstanceLock()){app.quit()}else{
      return {url:pathToFileURL(file).href};
     }finally{await handle.close();}
    }
-   if(!['pick','pick-document','pick-folder','pick-save','stat','link','read-document','open','folder','save','file-revisions','save-checklist'].includes(route))throw Error('Неизвестная команда');
+   if(!['pick','pick-document','pick-folder','pick-save','stat','link','read-document','open','folder','save','file-revisions','save-checklist','default-checklist','save-default-checklist'].includes(route))throw Error('Неизвестная команда');
    return bridge.command(route,data);
   });
   win.webContents.on('will-navigate',(event,url)=>{if(!isEditorURL(url)){event.preventDefault();external(url).catch(e=>dialog.showErrorBox('Не удалось открыть источник',e.message));}});

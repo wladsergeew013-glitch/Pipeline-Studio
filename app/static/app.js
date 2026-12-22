@@ -452,6 +452,11 @@ function materialPreviewDialog(title,content,actions,sizeKey){
  dialog.parentElement.classList.add('preview-overlay');
  $('.modal-head h2',dialog).title=title;
  $('[data-close]',dialog).insertAdjacentHTML('beforebegin',`<div class="preview-actions">${actions}</div>`);
+ for(const action of dialog.querySelectorAll('.preview-actions :is(#back-registry,#office-preview-back,[data-material-action=external])')){
+  const label=action.textContent.trim();
+  action.title=label;action.setAttribute('aria-label',label);
+  action.innerHTML=uiIcon(action.dataset.materialAction?'external':'registry')+'<span>'+esc(label)+'</span>';
+ }
  return dialog;
 }
 function closeModal(){closeCanvasMenu();currentModal?.onDispose?.();const video=$('video');if(video)video.pause();$('#modal-root').innerHTML='';currentModal=null;if(lastFocus?.isConnected)lastFocus.focus();}
@@ -1814,7 +1819,7 @@ function printDialog(){
  const selection=selectionV075(),count=Object.values(selection).reduce((n,ids)=>n+ids.length,0);
  const scope=count?'selection':'visible',native=desktopAvailable();
  const choices=[
-  ['selection','Выделенный фрагмент · '+count,!count],['visible','Текущий лист'],
+  ['selection','Выделенный фрагмент',!count],['visible','Текущий лист'],
   ['viewport','Область на экране'],['pages','Все листы · '+S.project.pages.length],
   ['detail','Сведения об объекте',!selected()]
  ];
@@ -1831,7 +1836,9 @@ function printDialog(){
    </select></label>
    <p id="paper-hint"></p>
    <label class="paper-toggle" id="group-jumps"><input id="paper-group" type="checkbox" checked>Объединять близкие переходы на одну страницу</label>
+   ${PrintEdits.controls()}
    <section id="paper-jumps" hidden><h3>Переходы со страницы</h3><div></div><section id="proof-routes"></section></section>
+   <details class="paper-section" id="paper-log"><summary>Журнал печати</summary><div></div></details>
   </aside>
   <div class="paper-view">
    <div class="proof-bar">
@@ -1853,13 +1860,15 @@ function printDialog(){
  const input=id=>$('#'+id,dialog),mode=input('paper-scope'),layout=input('paper-layout'),group=input('paper-group');
  const size=input('paper-size'),direction=input('paper-direction'),hint=input('paper-hint');
  const pdf=input('native-pdf'),submit=$('[data-print-submit]',dialog);
- const preview=printPreview(dialog);
+ const edits=PrintEdits.setup(dialog,refresh,selection);
+ const preview=printPreview(dialog,edits);
  let plan;
  const action=()=>{
   submit.id='print-'+mode.value;
   submit.textContent=pdf?.checked?'Сохранить в PDF…':'Печать…';
  };
  function refresh(event){
+  const options=edits.options(event);
   const single=['viewport','detail'].includes(mode.value);
   input('paper-placement').hidden=single;
   input('group-jumps').hidden=single||layout.value!=='continuations';
@@ -1871,14 +1880,15 @@ function printDialog(){
    fit:'Каждый лист документа займёт одну страницу. Текст на больших схемах может получиться мелким.'
   }[single?mode.value:layout.value];
   action();plan=null;submit.disabled=true;
-  const options={format:size.value,portrait:direction.value==='portrait',layout:layout.value,group:group.checked};
+
   try{
    const next=makePrintPlan(mode.value,options);
-   preview.open(next,event?.target!==mode,event?.target===group);plan=next;submit.disabled=false;
+   preview.open(next,event?.target!==mode,event?.target===group||event?.printEdit);plan=next;submit.disabled=false;
    const {width,height,format}=plan.paper;
    input('paper-summary').textContent=`${format} · ${width} × ${height} мм${plan.detail?'':' · '+printCount(plan.sheets.length,'страница','страницы','страниц')}`;
   }catch(err){
    hint.textContent=err.message;input('paper-summary').textContent='Не удалось подготовить печать';
+   input('paper-edit').hidden=true;
    input('proof-sheet').replaceChildren();input('paper-jumps').hidden=true;
   }
  }
@@ -1888,7 +1898,7 @@ function printDialog(){
  submit.onclick=caught(async()=>{
   if(!plan||submit.disabled||!dialog.isConnected)return;
   submit.disabled=true;
-  const direct=pdf?.checked;
+  const direct=pdf?.checked,record=edits.job(plan);
   closeModal();
   const area=mountPrintPlan(plan);
   try{
@@ -1897,17 +1907,17 @@ function printDialog(){
    if(!area.isConnected)return;
    if(direct){
     const result=await nativeCall('export-pdf',{name:S.project.title});
-    if(result?.filename)toast('Сохранено · '+result.filename);
+    if(result?.filename){edits.log(record,'PDF');toast('Сохранено · '+result.filename);}
    }else{
     window.addEventListener('afterprint',()=>area.remove(),{once:true});
-    window.print();
+    window.print();edits.log(record,'Диалог печати');
    }
   }catch(err){area.remove();throw err;}
   finally{if(direct)area.remove();}
  });
  refresh();input('proof-view').focus({preventScroll:true});
 }
-function printPreview(dialog){
+function printPreview(dialog,edits){
  const get=key=>$('#proof-'+key,dialog),view=get('view'),sheet=get('sheet'),space=sheet.parentElement;
  const number=get('number'),jumps=$('#paper-jumps',dialog),links=$('div',jumps);
  let plan,index=0,zoom=1,fit=true,drag=null,history=[];
@@ -1941,7 +1951,7 @@ function printPreview(dialog){
   details.replaceChildren();
   if(!group)return;
   const heading=document.createElement('h3');
-  heading.textContent=group.code+' · '+printCount(group.paths.size,'связь','связи','связей');
+  heading.textContent=(group.name||group.code)+' · '+printCount(group.paths.size,'связь','связи','связей');
   const list=document.createElement('ol');
   for(const path of group.paths){
    const row=document.createElement('li');
@@ -1963,7 +1973,8 @@ function printPreview(dialog){
   sheet.style.width=paper.width*px+'px';sheet.style.height=paper.height*px+'px';
   sheet.style.padding=paper.margin+'px';
   sheet.replaceChildren(item.render());
-  for(const sub of $$('.diagram-print,.print-sheet>.node',sheet))sub.inert=true;
+  for(const sub of $$('.print-sheet>.node,.diagram-print button,.diagram-print a,.diagram-print input',sheet))sub.inert=true;
+  edits.show(item);
   sizeCaptionFills(sheet);
   if(plan.detail)sheet.style.height=Math.max(paper.height*px,sheet.firstElementChild.scrollHeight+2*paper.margin)+'px';
   get('title').textContent=item.title;
@@ -2018,7 +2029,7 @@ function printPreview(dialog){
   scale(zoom*(e.deltaY<0?1.18:1/1.18),local(e));
  },{passive:false});
  view.onpointerdown=e=>{
-  if(fit||e.button!==0||e.target.closest('.print-continuation'))return;
+  if(fit||e.button!==0||e.target.closest('.print-continuation,.editing-paper [data-paper-index]'))return;
   e.preventDefault();view.focus({preventScroll:true});
   drag={...local(e),left:view.scrollLeft,top:view.scrollTop};view.setPointerCapture(e.pointerId);
  };
@@ -2029,7 +2040,7 @@ function printPreview(dialog){
  view.onlostpointercapture=()=>{drag=null;};
  dialog.addEventListener('keydown',e=>{
   if(e.altKey&&e.key==='ArrowLeft')back();
-  else if(e.target.closest('input,select'))return;
+  else if(e.target.closest('input,select,textarea'))return;
   else if(e.key==='PageUp'||e.key==='PageDown')step(e.key==='PageUp'?-1:1);
   else return;
   e.stopPropagation();e.preventDefault();
@@ -2142,10 +2153,10 @@ function setUIScale(percent){
  root.toggleAttribute('data-scaled-ui',value!==100);
  return value;
 }
-function applyInterfaceFont(legacy){
+function applyInterfaceFont(){
  let size;
  try{size=Number(localStorage.getItem('pipeline-studio:ui-font'))}catch{}
- size=Math.max(10,Math.min(22,size||Number(legacy)||13));
+ size=Math.max(10,Math.min(22,size||13));
  document.documentElement.style.setProperty('--ui-font',size+'px');
  document.documentElement.style.setProperty('--ui-ratio',size/13);
  document.documentElement.toggleAttribute('data-font-size',size!==13);
@@ -2153,15 +2164,33 @@ function applyInterfaceFont(legacy){
 }
 function interfaceSettings(){
  const current=Math.round(Number(document.documentElement.style.getPropertyValue('--ui-scale')||1)*100);
- modal('Настройки программы',`<p>Pipeline Studio · версия ${RELEASE}</p><div class="ui-scale-picker"><label for="ui-scale">Масштаб интерфейса</label><output id="ui-scale-value" for="ui-scale">${current}%</output><input id="ui-scale" type="range" min="80" max="130" step="5" value="${current}"><button type="button" id="ui-scale-reset">${uiIcon('undo')} Сбросить</button></div>`,'',true,'interface-settings');
- $('.ui-scale-picker').insertAdjacentHTML('afterend',`<label class="field program-font">Шрифт интерфейса, px<input id="program-ui-font" type="number" min="10" max="22" value="${applyInterfaceFont(S.project?.settings?.uiFontSize)}"></label><small>Масштаб и шрифт интерфейса действуют во всех проектах на этом устройстве.</small>`);
+ modal('Настройки программы',`<div class="program-preferences">
+  <div class="program-row">
+   <label for="ui-scale">Масштаб интерфейса</label>
+   <div class="program-scale"><input id="ui-scale" type="range" min="80" max="130" step="5" value="${current}">
+    <output id="ui-scale-value" for="ui-scale">${current}%</output>
+    <button id="ui-scale-reset" title="Вернуть 100%" aria-label="Вернуть масштаб 100%">${uiIcon('undo')}</button></div>
+  </div>
+  <div class="program-row"><label for="program-ui-font">Размер шрифта интерфейса</label>
+    <span><input id="program-ui-font" type="number" min="10" max="22" value="${applyInterfaceFont()}"> px</span>
+  </div>
+  <div class="program-links"></div>
+  <footer><span>Для всех проектов на этом устройстве</span><span>Studio ${RELEASE}</span></footer>
+ </div>`,'',true,'interface-settings');
  const font=$('#program-ui-font');
  font.onchange=()=>{
   if(!font.value||!font.reportValidity())return;
   try{localStorage.setItem('pipeline-studio:ui-font',font.value)}catch{toast('Не удалось сохранить настройку.')}
   applyInterfaceFont();
  };
- StudioProofreading.settings($('.program-font + small'));
+ StudioProofreading.settings($('.program-links'),'beforeend');
+ if(desktopAvailable()){
+  const button=document.createElement('button');
+  button.className='settings-dictionaries';button.id='program-office';
+  button.innerHTML=uiIcon('preview')+'Просмотр офисных файлов'+uiIcon('chevronRight');
+  $('#proof-words').after(button);
+  button.onclick=caught(()=>applicationSettings(button));
+ }
  const slider=$('#ui-scale'),output=$('#ui-scale-value');
  const apply=value=>{
   const dialog=slider.closest('.modal-floating'),position=dialog?.getBoundingClientRect();
@@ -2175,9 +2204,14 @@ function interfaceSettings(){
 }
 function nativeAvailable(){return desktopAvailable()||!!window.STUDIO_NATIVE?.token&&location.hostname==='127.0.0.1';}
 async function nativeCall(route,data={}){if(desktopAvailable())return window.STUDIO_DESKTOP.call(route,data);if(!nativeAvailable())throw Error('Открытие оригиналов доступно в приложении Pipeline Studio');const response=await fetch('/native/'+route,{method:'POST',headers:{'Content-Type':'application/json','X-Studio-Token':window.STUDIO_NATIVE.token},body:JSON.stringify(data),cache:'no-store'});const result=await response.json();if(!response.ok)throw Error(result.error||'Не удалось обратиться к исходному файлу');return result;}
-async function applicationSettings(){
+async function applicationSettings(parent){
  if(!desktopAvailable())return;
- const {selected,options,previewBundled}=await nativeCall('office-viewer-settings');
+ const data=await nativeCall('office-viewer-settings');
+ if(parent instanceof HTMLElement){
+  if(parent.isConnected)settingsChild(()=>officeViewerSettings(data),parent);
+ }else officeViewerSettings(data);
+}
+function officeViewerSettings({selected,options,previewBundled}){
  const choices=options.map(({id,label,available})=>`<option value="${esc(id)}" ${id===selected?'selected':''} ${available?'':'disabled'}>${esc(label)}${available?'':' · не найдено'}</option>`).join('');
  const help=previewBundled?'Для предпросмотра Studio использует LibreOffice из portable-сборки.':'Для предпросмотра Studio использует установленный LibreOffice.';
  modal('Просмотр офисных файлов',`<p>Pipeline Studio · версия ${RELEASE}</p><div class="stack"><label class="field">Открывать оригиналы офисных файлов в<select id="office-viewer" aria-describedby="office-viewer-help">${choices}</select></label><p class="muted" id="office-viewer-help">${help}</p><p id="office-viewer-error" class="notice warn" role="alert" hidden></p></div>`,
@@ -2502,6 +2536,13 @@ async function activateDocument(project,{name='',handle=null,key=null,server=fal
   if(token!==documentOpenVersion)return;
  }
  const next={sheetViews:new Map(),key:recoverKey?C.uid('doc'):key||C.uid('doc'),recoverKey,name,handle,root:null,files:new Map(),sessionFiles:new Map(),urls:new Map(),sourceHandles:new Map(),direct,editableHTML,browserURL,exportedAt:0,nativePath,nativeDigest,fileStamp,importDigest,serverRevision:server?prepared.revision:undefined,materialBases:new Map(server?prepared.materials.map(m=>[m.id,m.baseVersion??m.version??1]):[])};
+ if(direct&&readOnly){
+  const payload=document.getElementById('studio-pdf-copies');
+  if(payload){
+   const entries=JSON.parse(payload.textContent);
+   if(Array.isArray(entries))next.pdfCopies=new Map(entries.filter(pair=>Array.isArray(pair)&&typeof pair[0]==='string'&&typeof pair[1]==='string'&&pair[1].startsWith('data:application/pdf;base64,')));
+  }
+ }
  if(key){
   const rec=(await dbGet('recent-v3')||[]).find(r=>r.key===key);
   next.recovery=!!rec?.recovery;
@@ -2667,7 +2708,7 @@ async function home(){
  if(openToken!==documentOpenVersion)return;
  $('#app').classList.remove('read-only','reader-layout');
  StudioProofreading.enable(false);StudioTerms.sync(true);applyInterfaceFont();
- $('#app').innerHTML=`<header class="home-header"><div class="brand"><span class="logo">⌁</span><strong>Pipeline Studio <span class="version-tag">${RELEASE}</span></strong></div><div class="row"><button id="home-settings" type="button" class="ui-command" title="Настройки программы" aria-label="Настройки программы">${uiIcon('settings')}<span class="command-caption">Интерфейс</span></button>${desktopAvailable()?`<button id="home-office-settings" type="button" class="ui-command" title="Просмотр офисных файлов" aria-label="Просмотр офисных файлов">${uiIcon('preview')}<span class="command-caption">Офисные файлы</span></button>`:''}</div></header><main class="home-main"><section class="home-intro"><div class="caps">ВАШИ ПРОЦЕССЫ. ВАШИ ФАЙЛЫ.</div><h1>С чего начнём?</h1><p>Studio — отдельно. Документы и материалы — в ваших папках.<br>Откройте пайплайн для редактирования или создайте новый.</p><div class="home-actions"><button id="home-new" class="primary"><span>＋</span><strong>Новый документ</strong><small>Чистый холст</small></button><button id="home-open"><span>▱</span><strong>Открыть схему</strong><small>HTML, JSON или draw.io (.drawio, .xml)</small></button></div></section>${recentSectionHTML(legacy)}<section class="home-notes"><div><strong>Редактирование</strong><p>Открыть документ → изменить → сохранить HTML. Автокопия в браузере не заменяет файл на диске.</p></div><div><strong>Просмотр</strong><p>Коллеги открывают HTML документа. Видео и PDF загружаются из папок по ссылкам, а не упаковываются в HTML.</p></div></section></main>`;
+ $('#app').innerHTML=`<header class="home-header"><div class="brand"><span class="logo">⌁</span><strong>Pipeline Studio <span class="version-tag">${RELEASE}</span></strong></div><div class="row"><button id="home-settings" type="button" class="ui-command" title="Настройки программы" aria-label="Настройки программы">${uiIcon('gear')}<span class="command-caption">Настройки программы</span></button>${desktopAvailable()?`<button id="home-office-settings" type="button" class="ui-command" title="Просмотр офисных файлов" aria-label="Просмотр офисных файлов">${uiIcon('preview')}<span class="command-caption">Офисные файлы</span></button>`:''}</div></header><main class="home-main"><section class="home-intro"><div class="caps">ВАШИ ПРОЦЕССЫ. ВАШИ ФАЙЛЫ.</div><h1>С чего начнём?</h1><p>Studio — отдельно. Документы и материалы — в ваших папках.<br>Откройте пайплайн для редактирования или создайте новый.</p><div class="home-actions"><button id="home-new" class="primary"><span>＋</span><strong>Новый документ</strong><small>Чистый холст</small></button><button id="home-open"><span>▱</span><strong>Открыть схему</strong><small>HTML, JSON или draw.io (.drawio, .xml)</small></button></div></section>${recentSectionHTML(legacy)}<section class="home-notes"><div><strong>Редактирование</strong><p>Открыть документ → изменить → сохранить HTML. Автокопия в браузере не заменяет файл на диске.</p></div><div><strong>Просмотр</strong><p>Коллеги открывают HTML документа. Видео и PDF загружаются из папок по ссылкам, а не упаковываются в HTML.</p></div></section></main>`;
  $('#home-new').onclick=()=>inputDialog('Новый документ','Название','Новый процесс',caught(async title=>{const p={format:'pipeline-studio',schemaVersion:3,id:C.uid('project'),title,revision:0,materials:[],pages:[C.createPage('Основной процесс')],settings:{autoBus:true}};await activateDocument(p);S.fileDirty=true;updateStatus();}));
  $('#home-open').onclick=()=>openDocumentPicker().catch(e=>toast(e.message));
  $('#home-settings').onclick=interfaceSettings;
@@ -2787,6 +2828,10 @@ async function resolveMaterial(m,preview=false){
  const signature=()=>JSON.stringify(preview?[m.previewPath,m.previewNativePath,m.previewURL,m.previewAsset]:[m.path,m.nativePath,m.url,m.asset]);const initial=signature();
  doc.sourceReads||=new Map();const token={};doc.sourceReads.set(key,token);
  const current=()=>{if(DOC!==doc||S.project!==project||S.server!==server||(registered&&project.materials.find(x=>x.id===m.id)!==registered)||signature()!==initial||doc.sourceHandles?.get(key)!==handle||doc.root!==root||doc.files!==files||doc.sessionFiles.get(key)!==session||doc.sourceReads.get(key)!==token)throw new DOMException('Источник или документ изменился','AbortError');};
+ if(doc.pdfCopies?.has(m.id)&&preview===(m.kind!=='pdf')){
+  if(!doc.urls.has(key))doc.urls.set(key,URL.createObjectURL(dataBlob(doc.pdfCopies.get(m.id))));
+  return doc.urls.get(key);
+ }
  if(nativeAvailable()&&(path||(preview?m.previewNativePath:m.nativePath))){const url=await nativeSourceURL(m,preview);current();return url;}
  if(handle){const file=await handle.getFile();current();doc.sessionFiles.set(key,file);if(doc.urls.has(key))URL.revokeObjectURL(doc.urls.get(key));const u=URL.createObjectURL(file);doc.urls.set(key,u);return u;}
  if(session){if(!doc.urls.has(key))doc.urls.set(key,URL.createObjectURL(session));return doc.urls.get(key);}
@@ -2882,10 +2927,11 @@ async function portableProject(embed=false,snapshot=null,documentPath=DOC.native
  p.portableAssets={};for(const m of p.materials)for(const key of ['asset','previewAsset']){const id=m[key];if(!id||p.portableAssets[id])continue;let blob;if(S.server){const r=await fetch(legacyAssetURL(m,key==='previewAsset'));if(!r.ok)throw Error('Недоступен '+m.title);blob=await r.blob();}else blob=await dbGet('asset:'+id);if(!blob)throw Error('Отсутствует вложение: '+m.title);p.portableAssets[id]=await dataURL(blob);}
  return p;
 }
-async function buildDocumentHTML(project,{editableHTML=false}={}){
+async function buildDocumentHTML(project,{editableHTML=false,pdfCopies=[]}={}){
  const [css,core,app]=await Promise.all([sourceText('style.css','style-source'),sourceText('core.js','core-source'),sourceText('app.js','app-source')]);const end='</scr'+'ipt>';
+ const attachment=!editableHTML&&pdfCopies.length?'<script id="studio-pdf-copies" type="application/json">'+safeJSON(pdfCopies)+end:'';
  const marker=editableHTML?'<meta name="pipeline-studio-mode" content="editable">':'';
- const text='<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'+marker+'<title>'+esc(project.title)+' — Pipeline</title><style id="style-source">'+css+'</style></head><body><div id="app"></div><div id="modal-root"></div><div id="toast" role="status"></div><script id="pipeline-document" type="application/json">'+safeJSON(project)+end+'<script>window.STUDIO_DOCUMENT=true;window.PORTABLE_READONLY='+String(!editableHTML)+';window.EMOJI='+safeJSON(EMOJI)+';'+end+'<script id="core-source">'+core.replace(/<\/script/gi,'<\\/script')+end+'<script id="app-source">'+app.replace(/<\/script/gi,'<\\/script')+end+'</body></html>';
+ const text='<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'+marker+'<title>'+esc(project.title)+' — Pipeline</title><style id="style-source">'+css+'</style></head><body><div id="app"></div><div id="modal-root"></div><div id="toast" role="status"></div><script id="pipeline-document" type="application/json">'+safeJSON(project)+end+attachment+'<script>window.STUDIO_DOCUMENT=true;window.PORTABLE_READONLY='+String(!editableHTML)+';window.EMOJI='+safeJSON(EMOJI)+';'+end+'<script id="core-source">'+core.replace(/<\/script/gi,'<\\/script')+end+'<script id="app-source">'+app.replace(/<\/script/gi,'<\\/script')+end+'</body></html>';
  if(new Blob([text]).size>40*1024*1024)throw Error('Документ превышает 40 МБ');return text;
 }
 function saveDocument(asNew=false,options={}){
@@ -2942,6 +2988,77 @@ async function writeDocument(asNew=false,{editableHTML=!!DOC.editableHTML}={}){
  }else{throw Error('Для записи текущего файла откройте документ через окно выбора файла в Chrome или Edge. Отдельную копию можно создать через меню «Документ» → «Скачать HTML».');}
  if(handle&&DOC.root){try{const rel=await DOC.root.resolve(handle);if(DOC!==doc)return;if(rel)DOC.path=DOC.folderName+'/'+rel.join('/');else if(asNew)DOC.path='';if(!rel&&asNew){DOC.root=null;DOC.folderName='';}}catch{if(DOC!==doc)return;if(asNew)DOC.path='';}}else if(asNew)DOC.path='';DOC.exportedAt=Date.now();S.fileDirty=S.editVersion!==version;await save();if(DOC!==doc)return;await rememberDocument();updateStatus();toast(S.fileDirty?'HTML записан. Более поздние правки ещё не сохранены в файл.':editableHTML?'Редактируемый HTML записан.':'HTML документа записан. Материалы остаются отдельными файлами.',6500);
 }
+// A read-only download may carry explicit PDF copies outside the project
+// model. Normal saves, revisions and JSON exports keep external references.
+function exportPdfReader(){
+ if(S.readOnly)return;
+ commitActiveEditors();
+ const ctx=operationContext(),revision=S.editVersion;
+ const list=S.project.materials.filter(PdfFragments.supported);
+ const content=modal('HTML с PDF',`<p>В копию схемы войдут PDF и предпросмотры офисных файлов. Их можно будет читать без сети прямо в браузере.</p>
+  <div class="notice">Получатель сможет извлечь PDF целиком. Оригиналы офисных файлов останутся в папке проекта.</div>
+  <p role="status" id="pdf-copy-status">Источников для проверки · ${list.length}</p>
+  <ul id="pdf-copy-missing" hidden></ul>`,`<button class="primary" id="pdf-copy-save">${uiIcon('download')} Скачать HTML с PDF</button>`,true);
+ const button=$('#pdf-copy-save'),status=$('#pdf-copy-status'),missing=$('#pdf-copy-missing');
+ let prepared;
+ const active=()=>content.isConnected&&contextCurrent(ctx)&&revision===S.editVersion;
+ button.disabled=!list.length;
+ button.onclick=caught(async()=>{
+  if(button.disabled)return;
+  button.disabled=true;
+  try{
+   if(!prepared){
+    const snapshot=documentSnapshot(),copies=[],failed=[];
+    let size=0;
+    for(const [index,m] of list.entries()){
+     if(!active())return;
+     status.textContent=(index+1)+' из '+list.length+' · '+m.title;
+     try{
+      const data=await PdfFragments.bytes(m);
+      if(!active())return;
+      if(!/^\s*%PDF-\d\.\d/.test(new TextDecoder().decode(data.slice(0,1024))))throw Error('Файл не является PDF.');
+      size+=data.length;
+      if(size>30*1024*1024)break;
+      copies.push([m.id,await dataURL(new Blob([data],{type:'application/pdf'}))]);
+     }catch(e){
+      if(!active())return;
+      failed.push(m.title+' — '+e.message);
+     }
+    }
+    if(!active())return;
+    if(size>30*1024*1024)throw Error('Вместе со схемой PDF превысят лимит HTML в 40 МБ. Используйте экспорт в ZIP.');
+    if(failed.length){
+     missing.hidden=false;
+     missing.replaceChildren(...failed.map(text=>{const el=document.createElement('li');el.textContent=text;return el}));
+    }
+    if(!copies.length){
+     status.textContent='Доступных PDF нет. Подключите папку материалов или выполните экспорт в настольной Studio.';
+     return;
+    }
+    delete snapshot.portableAssets;
+    for(const m of snapshot.materials){
+     delete m.nativeOpenURL;delete m.nativePath;delete m.previewNativePath;
+    }
+    prepared={snapshot,copies};
+    if(failed.length){
+     status.textContent='Встроено PDF · '+copies.length+'. Без предпросмотра останутся следующие источники.';
+     button.textContent='Скачать с доступными PDF';
+     return;
+    }
+   }
+   status.textContent='Собираю HTML…';
+   const html=await buildDocumentHTML(prepared.snapshot,{pdfCopies:prepared.copies});
+   if(!active())return;
+   download(new Blob([html],{type:'text/html;charset=utf-8'}),prettyName(prepared.snapshot.title)+' — с PDF.html');
+   closeModal();toast('HTML для просмотра готов. Встроено PDF · '+prepared.copies.length);
+  }catch(e){if(content.isConnected)status.textContent=e.message}
+  finally{
+   if(content.isConnected&&!active())status.textContent='Схема изменилась. Откройте экспорт заново.';
+   button.disabled=!active();
+  }
+ });
+}
+
 async function exportHTML(){closeModal();const p=await portableProject(false);const text=await buildDocumentHTML(p);download(new Blob([text],{type:'text/html;charset=utf-8'}),prettyName(p.title)+'.html');toast('HTML документа создан. Внешние материалы в него не встроены.');}
 async function exportJSON(embed=false){const p=await portableProject(embed);download(new Blob([JSON.stringify(p,null,2)],{type:'application/json'}),prettyName(p.title)+(embed?'-backup':'')+'.json');toast(embed?'JSON-резервная копия подготовлена':'Данные документа сохранены отдельно');}
 async function externalizeAssets(){
@@ -2964,7 +3081,7 @@ function v3RenderShell(){
  }
 }
 function render(){if(S.home||!S.project||!$('#stage'))return;
- applyInterfaceFont(S.project.settings?.uiFontSize);
+ applyInterfaceFont();
  $('#stage').style.backgroundColor=page().background||'';
  legacyRender();applyPanelState();renderInspection();}
 function applyPanelState(){const w=$('.workspace');if(!w)return;w.classList.toggle('hide-left',S.leftHidden);w.classList.toggle('hide-right',S.rightHidden);}
@@ -3011,6 +3128,7 @@ function renderScene(){
  const preview=activeMoveCommand()?.preview||blockPreview,shown=preview||pg,checked=preview?.movement;
  S.display=checked?.display&&checked.nodes===shown.nodes&&checked.edges===shown.edges&&checked.buses===shown.buses
   ?checked.display:C.display(shown,collapsed(),S.compact,S.folded,{collapsedRows:collapsedRows(),tableClassViews:S.tableClassViews,labelScope:currentLabelScope()?.id,showHidden:S.showHidden});
+ S.display=Callouts.visibleScene(pg,S.display);
  setSceneMarkup($('#frames'),labelFrames(S.display));renderLabelScope();
  const existing=new Map([...$('#nodes').children].map(el=>[el.dataset.node,el]));
  if((blockPreview||S.dragMoving&&!moving)&&existing.size===S.display.nodes.length&&S.display.nodes.every(n=>existing.has(n.id))){
@@ -3128,6 +3246,8 @@ function showSameFill(ref){
 }
 async function onAppClick(e){
  if(S.home||S.tool==='painter'&&e.target.closest('#stage'))return;
+ const callout=e.target.closest('#nodes [data-callout]');
+ if(callout)return Callouts.toggle(callout);
  const row=e.target.closest('#nodes .summary-table [data-table-row]');
  if(row&&!memberPick&&!S.pendingPort&&!S.placement&&!e.target.closest('button,a,input,[data-port],[data-open-material]')&&!e.shiftKey&&!e.ctrlKey&&!e.metaKey){
   const owner=page().nodes.find(n=>n.id===row.closest('[data-node]').dataset.node);
@@ -3178,6 +3298,7 @@ async function v3Action(a){
  if(a==='toggle-left'||a==='toggle-right'){S[a==='toggle-left'?'leftHidden':'rightHidden']=!S[a==='toggle-left'?'leftHidden':'rightHidden'];applyPanelState();renderSubbar();return;}
  if(a==='save-document'||a==='save')return saveDocument();
  if(a==='save-as')return saveDocument(true);
+ if(a==='download-pdf-reader')return exportPdfReader();
  if(a==='export-project-zip')return ProjectZip.open();
  if(a==='save-editable-html'||a==='portable-edit')return saveDocument(true,{editableHTML:true});
  if(a==='download-html'||a==='portable-view')return exportHTML();
@@ -4308,7 +4429,7 @@ async function v5OpenMaterial(id,sizeKey,parent,current){
  }
  let url='',preview='',error='',previewError='';try{url=await resolveMaterial(m);}catch(e){if(e.name==='AbortError')return;error=e.message;}
  if(!current())return;
- try{if(m.previewMaterial)preview=await resolveMaterial(mat(m.previewMaterial));else if(m.previewPath||m.previewNativePath||m.previewURL||m.previewAsset)preview=await resolveMaterial(m,true);}catch(e){if(e.name==='AbortError')return;previewError=e.message;}
+ try{if(DOC.pdfCopies?.has(m.id)&&m.kind!=='pdf')preview=await resolveMaterial(m,true);else if(m.previewMaterial)preview=await resolveMaterial(mat(m.previewMaterial));else if(m.previewPath||m.previewNativePath||m.previewURL||m.previewAsset)preview=await resolveMaterial(m,true);}catch(e){if(e.name==='AbortError')return;previewError=e.message;}
  if(!current())return;
  const info=`<p class="material-long-title">${fileIcon(m)} <strong>${esc(m.filename||m.title)}</strong></p><p class="material-path muted">${esc(locationText(m))} · ${esc(typeName[m.kind]||m.kind)}</p>`;
  let content=info,visual=false,pdfFrame,externalPreview='';
@@ -4322,7 +4443,7 @@ async function v5OpenMaterial(id,sizeKey,parent,current){
   try{pdfFrame=await verifiedPDFPreview(preview||url,current);}
   catch(e){content+=`<div class="notice warn">${esc(e.message)}</div>`;externalPreview=preview!==url?httpURL(preview):'';}
   if(!current()){pdfFrame?.dispose?.();return;}
-  if(pdfFrame){visual=true;content=`<iframe title="${esc(m.title)}" referrerpolicy="no-referrer" src="${esc(pdfFrame.url)}"></iframe>`;}
+  if(pdfFrame){visual=true;content=`<iframe title="${esc(m.title)}" referrerpolicy="no-referrer"></iframe>`;}
  }else if(m.kind==='link'&&m.embed){
   visual=true;content=`<iframe title="${esc(m.title)}" sandbox="allow-scripts allow-forms allow-popups" referrerpolicy="no-referrer" src="${esc(url)}"></iframe>`;
  }
@@ -4336,8 +4457,9 @@ async function v5OpenMaterial(id,sizeKey,parent,current){
  else modal(m.title,content,external+'<span class="spacer"></span>'+back,false,sizeKey);
  const viewer=currentModal;
  viewer.onDispose=pdfFrame?.dispose;
+ if(pdfFrame)StudioPdfPreview.mount($('.material-preview iframe'),pdfFrame.url,sizeKey);
  if(parent)viewer.onDismiss=()=>restoreRegistry(parent);
- $('#back-registry').onclick=()=>parent?dismissModal():registry();
+ $('#back-registry').onclick=()=>parent?dismissModal():(closeModal(),registry());
  if($('#viewer-bind-folder'))$('#viewer-bind-folder').onclick=caught(async()=>{if(await bindFolder()&&currentModal===viewer)await openMaterial(id,parent);});
  if($('#viewer-edit-path'))$('#viewer-edit-path').onclick=()=>editMaterial(id);
  const video=$('video',$('.modal'));if(video){video.onloadedmetadata=()=>{if(m.startAt)video.currentTime=Math.min(m.startAt,Number.isFinite(video.duration)?Math.max(0,video.duration-.1):m.startAt);};video.onerror=()=>{const message=$('#media-error',video.parentElement);message.textContent='Не удалось воспроизвести видео. Проверьте доступ к файлу или откройте его отдельно.';message.hidden=false;};}
@@ -5092,8 +5214,25 @@ function reviewProjectLinks(){
  rows();
 }
 function projectMenu(){
- const groups=[['Проект',[['open-document','folder','Открыть документ','Выбрать схему Studio или draw.io'],['import-drawio','importDiagram','Импорт из draw.io','Открыть draw.io или XML как редактируемую схему'],['review-links','reviewDiagram','Проверка схемы','Найти оборванные переходы и привязки'],...(featureEnabled('development')?[['development-tasks','checklist','Задачи схемы','Проверить готовность и выгрузить задачи']]:[]),...(!S.readOnly?[['project-feature-settings','settings','Настройки проекта','Ревизии, шрифты, фон листа и готовность']]:[]),...(nativeAvailable()?[['open-project-folder','folder','Открыть папку проекта','Показать текущий файл в папке']]:[]),['close-project','closeProject','Закрыть проект','Сохранить черновик и вернуться к недавним документам'],['interface-settings','settings','Настройки программы','Масштаб интерфейса и словари русского языка'],...(desktopAvailable()?[['application-settings','preview','Просмотр офисных файлов','Выбрать приложение для оригиналов офисных файлов']]:[])]],['Сохранение',S.readOnly?[['download-html','download','Скачать HTML','Создать автономный просмотрщик схемы с внешними материалами'],['export-json','data','Данные JSON','Сохранить данные схемы без программы']]:[['save-document','save','Сохранить HTML','Обновить текущий HTML на диске · Ctrl+S'],['save-as','saveAs','Сохранить как…','Записать документ в новый HTML · Ctrl+Shift+S'],['save-revision','revisionHistory','Сохранить как ревизию…','Создать именованную версию рядом с файлом'],['save-editable-html','edit','Сохранить редактируемый HTML…','Записать копию, которую можно править прямо в браузере'],['export-project-zip','projectZip','Экспорт проекта в ZIP…','Собрать схему с оригиналами и предпросмотрами для переноса'],['download-html','download','Скачать HTML для просмотра','Скачать автономный просмотрщик схемы с внешними материалами'],['export-json','data','Данные JSON','Сохранить данные схемы без программы']]],['Материалы',[['bind-folder','folderAdd','Подключить папку материалов','Выбрать или сменить корневую папку материалов'],['registry','registry','Материалы','Открыть реестр файлов, адресов и внутренних ссылок'],...(S.readOnly?[]:[['externalize','extractFiles','Вынести вложения','Записать старые встроенные вложения в папку materials'],['backup-json','backup','Резервная копия','JSON с данными схемы и прежними встроенными вложениями']])]],...(!S.readOnly?[['Редактирование',[['rename-project','rename','Название проекта','Переименовать текущий документ'],['rename-page','pages','Название листа','Переименовать открытый лист схемы'],['layout','autoLayout','Автораскладка','Автоматически разместить блоки по связям'],['draw-settings','pen','Рисование','Настроить цвет, толщину и привязку рисунков'],['block-library','blockLibrary','Пользовательские блоки','Открыть библиотеку и конструктор блоков'],['groups','group','Подпроцессы','Организовать блоки в группы и метки']]]]:[]),['Вывод',[['print','pdf','PDF / печать','Распечатать схему или сохранить PDF средствами браузера']]]];
- modal('Документ',`<div class="document-menu">${groups.map(([title,items])=>`<section class="document-command-group"><h3>${title}</h3><div class="document-command-grid">${items.map(args=>menuCommand(...args)).join('')}</div></section>`).join('')}</div>`,'',true);$('.modal').classList.add('document-menu-dialog');$$('[data-action]',$('.modal')).forEach(b=>b.onclick=()=>{const cmd=b.dataset.action;if(!['save-document','save-as','externalize'].includes(cmd))closeModal();action(cmd).catch(err=>toast(err.message,8500));});
+ const groups=[['Проект',[['open-document','folder','Открыть документ','Выбрать схему Studio или draw.io'],['import-drawio','importDiagram','Импорт из draw.io','Открыть draw.io или XML как редактируемую схему'],['review-links','reviewDiagram','Проверка схемы','Найти оборванные переходы и привязки'],...(featureEnabled('development')?[['development-tasks','checklist','Задачи схемы','Проверить готовность и выгрузить задачи']]:[]),...(!S.readOnly?[['project-feature-settings','settings','Настройки проекта','Текст схемы, фон листа, глоссарий, ревизии и приёмка']]:[]),...(nativeAvailable()?[['open-project-folder','folder','Открыть папку проекта','Показать текущий файл в папке']]:[]),['close-project','closeProject','Закрыть проект','Сохранить черновик и вернуться к недавним документам']]],
+  ['Программа',[['interface-settings','gear','Настройки программы','Масштаб, шрифт интерфейса и словари на этом устройстве'],...(desktopAvailable()?[['application-settings','preview','Просмотр офисных файлов','Выбрать приложение для оригиналов офисных файлов']]:[]),['open-acceptance','checklist','Открыть чек-лист','Приёмка Pipeline Studio · общий HTML для всех проектов']]],['Сохранение',S.readOnly?[['download-html','download','Скачать HTML','Создать автономный просмотрщик схемы с внешними материалами'],['export-json','data','Данные JSON','Сохранить данные схемы без программы']]:[['save-document','save','Сохранить HTML','Обновить текущий HTML на диске · Ctrl+S'],['save-as','saveAs','Сохранить как…','Записать документ в новый HTML · Ctrl+Shift+S'],['save-revision','revisionHistory','Сохранить как ревизию…','Создать именованную версию рядом с файлом'],['save-editable-html','edit','Сохранить редактируемый HTML…','Записать копию, которую можно править прямо в браузере'],['export-project-zip','projectZip','Экспорт проекта в ZIP…','Собрать схему с оригиналами и предпросмотрами для переноса'],['download-html','download','Скачать HTML для просмотра','Скачать автономный просмотрщик схемы с внешними материалами'],['export-json','data','Данные JSON','Сохранить данные схемы без программы']]],['Материалы',[['bind-folder','folderAdd','Подключить папку материалов','Выбрать или сменить корневую папку материалов'],['registry','registry','Материалы','Открыть реестр файлов, адресов и внутренних ссылок'],...(S.readOnly?[]:[['externalize','extractFiles','Вынести вложения','Записать старые встроенные вложения в папку materials'],['backup-json','backup','Резервная копия','JSON с данными схемы и прежними встроенными вложениями']])]],...(!S.readOnly?[['Редактирование',[['rename-project','rename','Название проекта','Переименовать текущий документ'],['rename-page','pages','Название листа','Переименовать открытый лист схемы'],['layout','autoLayout','Автораскладка','Автоматически разместить блоки по связям'],['draw-settings','pen','Рисование','Настроить цвет, толщину и привязку рисунков'],['block-library','blockLibrary','Пользовательские блоки','Открыть библиотеку и конструктор блоков'],['groups','group','Подпроцессы','Организовать блоки в группы и метки']]]]:[]),['Вывод',[['print','pdf','PDF / печать','Распечатать схему или сохранить PDF средствами браузера']]]];
+ if(!S.readOnly&&S.project.materials.some(PdfFragments.supported))
+  groups.find(([name])=>name==='Материалы')[1].push(['download-pdf-reader','pdf','Скачать HTML с PDF…','Встроить в HTML копии PDF и предпросмотры документов для чтения без сети']);
+ const column=names=>'<div class="document-column">'+names.map(name=>{
+  const group=groups.find(([title])=>title===name);
+  if(!group)return '';
+  return `<section class="document-command-group"><h3>${name}</h3>${group[1].map(args=>menuCommand(...args)).join('')}</section>`;
+ }).join('')+'</div>';
+ modal('Документ',`<div class="document-menu">${column(['Проект','Сохранение','Вывод'])}${column(['Программа','Материалы','Редактирование'])}</div>`,'',true);
+ $('.modal').classList.add('document-menu-dialog');
+ for(const button of $$('[data-action]',$('.modal')))button.onclick=caught(async()=>{
+  const cmd=button.dataset.action;
+  if(cmd==='application-settings')return applicationSettings(button);
+  if(cmd==='interface-settings')return settingsChild(interfaceSettings,button);
+  if(cmd==='open-acceptance')return settingsChild(StudioAcceptance.dialog,button);
+  if(!['save-document','save-as','externalize'].includes(cmd))closeModal();
+  await action(cmd);
+ });
 }
 
 function help(){modal('Как работать в Studio '+RELEASE,`<div class="help-grid"><section><h3>Программа и документы</h3><p>Pipeline-Studio.html — пустая среда с домашним экраном. Откройте свой HTML / JSON, работайте и нажмите «Сохранить HTML». Обычный HTML открывается для просмотра. Через «Документ» → «Сохранить редактируемый HTML» можно создать копию со встроенным редактором. В браузере Ctrl+S записывает изменения в выбранный файл или скачивает копию, если браузер не даёт доступ на запись.</p><p>Недавние документы — браузерные черновики. Кнопка «Открыть» читает файл; если есть более свежий черновик, восстанавливает его. При отсутствии разрешения выберите файл снова. Автосохранение не переписывает HTML на диске.</p><h3>Материалы в папках</h3><p>Путь materials/video.mp4 отсчитывается от папки HTML документа. Выбирайте папку проекта, чтобы Studio получила доступ к файлам. Одноимённые файлы не переименовываются и не копируются автоматически. Видео не кодируется в HTML; лимита 150 МБ на внешние материалы нет.</p><p>PDF и видео отображает браузер. Word / презентации требуют отдельного PDF-превью для просмотра в окне. Публичные облачные конвертеры не используются.</p></section><section><h3>Цепочки</h3><p>В свойствах любого блока включите «Сворачивать цепочку». Кнопка ⊞ / ⊟ на нём скрывает следующие блоки по связям. Общий этап не скрывается, пока к нему есть путь от другой открытой ветки. Примечание по умолчанию считается сопроводительным элементом подключённого шага и не создаёт отдельный вход. При необходимости включите «Это самостоятельный шаг процесса». В свойствах связи можно отключить «Учитывать в цепочке».</p><p>«Граница» сохраняет блок видимым при сворачивании предшественника. Подпроцессы теперь служат необязательными метками, а не обязательными областями для сворачивания.</p><h3>Соединения и гребёнки</h3><p>Щёлкните плюс первого порта, затем плюс второго; протягивание тоже работает. Для таблицы включайте порты заголовка и строк независимо. Гребёнка объединяет выбранные через Shift связи, в том числе без общего порта; логические пары сохраняются. Общую линию можно двигать за маркер на пересечении. «Добавить ветвь» позволяет последовательно выбирать новые порты; Esc завершает добавление.</p></section><section><h3>Точная правка</h3><p>Shift + перетаскивание — строго по одной оси. Shift + щелчок — выделение нескольких объектов. Настройки привязок к краям, центрам, портам и сетке находятся в «Режимы → Построение». В соседнем меню «Пересечения» можно разрешить или запретить наложения блоков и пересечения связей. Alt временно отключает привязки. Кнопка цепочки включает перенос потомков. Фиксация запрещает случайное перемещение / изменение размера блока; текст остаётся редактируемым.</p><p>Выберите блок и тяните саму картинку внутри него. «Редактировать картинки» показывает рамку изменения размера. Эмодзи остаются частью текста. Их размер и смещение можно задавать числами.</p><h3>Клавиши</h3><p>Ctrl+Z — отмена, Ctrl+Y / Ctrl+Shift+Z — повтор, в том числе с русской раскладкой. Ctrl+S — сохранить документ; Ctrl+Shift+S — сохранить как. Стрелки — 1 px, Shift + стрелки — 10 px. Esc — отменить соединение / закрыть окно.</p><p>Двойной щелчок по ячейке редактирует текст прямо на схеме; Ctrl+Enter применяет правку, Esc отменяет. У выбранной таблицы тяните границы строк и столбцов; кнопки над ней добавляют строку, столбец или открывают продвинутый редактор. В его заголовке есть кнопка полного экрана. В таблице задаются ширины столбцов и высоты строк. Значение высоты 0 подбирает её по содержимому. При ручной малой высоте текст может быть обрезан. Объединённая ячейка занимает сумму размеров её строк / столбцов.</p></section></div>`);}
@@ -5195,12 +5334,15 @@ function printComb(bus,selected){
  result.trunk=C.pathData(joins.length?[joins[0],joins.at(-1)]:[]);
  return result;
 }
-function printSelection(pg,display,bundle){
- const selection=selectionV075(),ids=new Set(selection.node);
+function printSelection(pg,display,bundle,selection=selectionV075(),external=!selection.node.length){
+ const ids=new Set(selection.node);
  for(const id of ids)if(pg.nodes.some(n=>n.id===id&&n.type==='label'))for(const child of C.labelMemberIds(pg,id))ids.add(child);
  const included=C.withInternalJunctions(pg,ids);
  const nodes=display.nodes.filter(n=>included.has(n.id));
- const edges=display.edges.filter(e=>selection.edge.includes(e.id)||selection.bus.includes(e.bus)||included.has(e.source)&&included.has(e.target));
+ // A crossing marquee may pick a long return path by touching one end.
+ // With blocks selected, include only internal lines unless explicitly requested.
+ const edges=display.edges.filter(e=>included.has(e.source)&&included.has(e.target)||
+  external&&(selection.edge.includes(e.id)||selection.bus.includes(e.bus)));
  const used=new Set(edges.map(e=>e.id)),routes=new Map([...bundle.routes].filter(([id])=>used.has(id)));
  const buses=[];
  for(const bus of bundle.buses){
@@ -5232,7 +5374,7 @@ function printRoutes(pg,display,bundle){
   const bus=buses.get(route.bus);
   const points=bus?.mode==='in'?[...route.points,...bus.lead.points]:
    bus?.mode==='out'?[...bus.lead.points,...route.points]:route.points;
-  paths.push({points,source:name(edge.source),target:name(edge.target),label:edge.label||''});
+  paths.push({id:edge.id,points,source:name(edge.source),target:name(edge.target),label:edge.label||''});
  }
  return paths;
 }
@@ -5354,10 +5496,10 @@ function printLinks(tile,gx,gy,pageWidth,pageHeight){
     const endX=vertical?x+(near?42:-42):x,endY=vertical?y:y+(near?10:-10);
     leaders.push('<path d="M'+px+' '+py+' L'+endX+' '+endY+'"/><circle cx="'+px+'" cy="'+py+'" r="2" fill="#3655a1"/>');
    }
-   const label=code+(count>1?' ×'+count:'')+' → '+m.to;
+   const label=(m.group.name||code)+(count>1?' ×'+count:'')+' → '+m.to;
    const width=vertical?84:Math.min(84,pitch-2),height=vertical?Math.min(21,pitch-2):21;
    const font=Math.min(11,Math.max(7,(width-4)*1.6/label.length),height*.65);
-   links.push(`<a class="print-continuation" id="jump-${number}-${code.slice(1)}" href="#jump-${m.to}-${code.slice(1)}" style="left:${x-width/2}px;top:${y-height/2}px;width:${width}px;height:${height}px;font-size:${font}px">${label}</a>`);
+   links.push(`<a class="print-continuation mark-${m.group.shape||'standard'}" id="jump-${number}-${code.slice(1)}" href="#jump-${m.to}-${code.slice(1)}" style="left:${x-width/2}px;top:${y-height/2}px;width:${width}px;height:${height}px;font-size:${font}px">${esc(label)}</a>`);
   }
  }
  return links.length?`<svg class="print-leaders" width="${w+2*gx}" height="${h+2*gy}" stroke="#3655a1" fill="none">${leaders.join('')}</svg>${links.join('')}`:'';
@@ -5383,7 +5525,7 @@ function printPaper(format='A3',portrait=false){
 }
 // Preview and export share the same partitions, page numbers and paired links.
 // Planning does not mount a print area or change the document's @page settings.
-function makePrintPlan(mode='visible',{format,portrait,sourcePage,tiles=true,layout=tiles?'continuations':'fit',group=true,expanded=false}={}){
+function makePrintPlan(mode='visible',{format,portrait,sourcePage,tiles=true,layout=tiles?'continuations':'fit',group=true,expanded=false,selection,external}={}){
  const paper=printPaper(format,portrait),{w,h}=paper,sheets=[];
  if(mode==='detail'&&selected()&&!selected().canvasHidden){
   const n=selected();
@@ -5399,7 +5541,8 @@ function makePrintPlan(mode='visible',{format,portrait,sourcePage,tiles=true,lay
   const display=expanded?C.display(pg,new Set(),false,new Set(),{showHidden:S.showHidden,labelScope:currentLabelScope()?.id}):pg===page()&&S.display&&!S.showHidden?S.display:C.display(pg,folds,S.compact,S.folded,{
    collapsedRows:collapsedRows(pg),tableClassViews:S.tableClassViews,labelScope:pg===page()?currentLabelScope()?.id:undefined});
   const all=C.bundleRoutes(display);
-  const {p,d,bundle}=mode==='selection'?printSelection(pg,display,all):{p:pg,d:display,bundle:all};
+  const {p,d,bundle}=['selection','saved'].includes(mode)?printSelection(pg,display,all,selection,external):{p:pg,d:display,bundle:all};
+  if(['selection','saved'].includes(mode)&&!d.nodes.length&&!d.edges.length&&!p.drawings.length)throw Error('Выберите хотя бы один объект для печати.');
   const clip=mode==='viewport'||layout==='cuts';
   const captionBoxes=[],b=sceneBounds(p,d,false,bundle,captionBoxes);
   // A large curtain behind other objects can span sheets. Keep a standalone
@@ -5433,7 +5576,8 @@ function makePrintPlan(mode='visible',{format,portrait,sourcePage,tiles=true,lay
   }
   pairPrintLinks(crossings,group,w-2*gx,h-2*gy);
   const crossingsOnPage=C.crossings({...d,crossingStyles:pg.crossingStyles},bundle);
-  const scene={p,d,pg,paper,bundle,crossingsOnPage,ink,gx,gy};
+  if(!sourcePage)PrintEdits.pairKeys(pg,visible);
+  const scene={p,d,pg,paper,bundle,crossingsOnPage,ink,gx,gy,forPrint:!sourcePage};
   for(const rect of visible){
    sheets.push({title:pg.title,scale:rect.z,page:pg.id,rect,
     groups:new Map(rect.marks.map(m=>[m.group.code,m.group])),render:()=>renderPrintSheet(scene,rect)});
@@ -5465,7 +5609,7 @@ function renderPrintSheet(scene,rect){
  tile.innerHTML=`<div class="print-heading"><b>${esc(S.project.title)} · ${esc(pg.title)}</b><span>${format} · Стр. ${pageNo}</span></div>
   <div style="height:${h}px;display:grid;place-items:center"><div class="print-map" style="width:${tw+2*gx}px;height:${th+2*gy}px">
    <div class="diagram-print" style="position:absolute;left:${gx}px;top:${gy}px;width:${tw}px;height:${th}px;background:${esc(pg.background||'#ffffff')}">
-    <div style="position:absolute;transform-origin:0 0;transform:scale(${z}) translate(${-x}px,${-y}px)">${labelFrames({nodes:[...nodes,...frames]},true)}${svg}${nodes.map(n=>nodeHTML(n,true,p)).join('')}</div>
+    <div style="position:absolute;transform-origin:0 0;transform:scale(${z}) translate(${-x}px,${-y}px)">${labelFrames({nodes:[...nodes,...frames]},true)}${svg}${nodes.map(n=>nodeHTML(scene.forPrint?PrintEdits.node(pg,n):n,true,p)).join('')}</div>
    </div>
    ${printLinks(rect,gx,gy,w,h)}
   </div></div>
@@ -5506,6 +5650,9 @@ function v4RouteInspector(edge){if(edge.bus)return '<div class="notice">Связ
 
 /* V4 workspace — icon commands, live snapping, branch transfer, material audit. */
 const UI_ICONS={
+ pdfLocation:'<path d="M4 9V4h5m6 0h5v5M4 15v5h5m6 0h5v-5"/><circle cx="12" cy="12" r="3"/>',
+ pdfWidth:'<path d="M3 4v16M21 4v16M6 12h12m-9-3-3 3 3 3m6-6 3 3-3 3"/>',
+ pdfPrint:'<path d="M6 8V3h12v5M6 17H3V8h18v9h-3M6 14h12v7H6zM17 11h1"/>',
  spelling:'<path d="M2 14 6 4l4 10M4 10h4M13 4h3a2.5 2.5 0 0 1 0 5h-3zm0 5h4a2.5 2.5 0 0 1 0 5h-4zM10 19l3 3 8-7"/>',
  formatBold:'<path stroke-width="2.7" d="M6 4h7a4 4 0 0 1 0 8H6zm0 8h8a4 4 0 0 1 0 8H6z"/>',
  formatItalic:'<path stroke-width="2" d="M10 4h10M4 20h10M15 4 9 20"/>',
@@ -5588,7 +5735,7 @@ Object.assign(S,{editModes:{construction:true,intersections:false,showPorts:true
 function readerLayout(){return S.readOnly&&DOC.direct;}
 function renderShell(){
  $('#app').innerHTML=`<div id="topbar-host"><header class="topbar"><button type="button" class="brand brand-home" id="topbar-toggle"><span class="logo">${uiIcon('chain')}</span><span><strong>Pipeline Studio <span class="version-tag">${RELEASE}</span></strong></span></button><div class="project-head"><strong id="project-title"></strong><div class="project-meta"><button id="page-trigger" class="page-trigger" data-action="pages" title="Страницы документа"></button><span id="save-status" class="save-status"></span></div></div><div id="top-commands" role="toolbar" aria-label="Команды редактора"></div><div id="top-actions" class="row"></div></header></div>
- <main class="workspace"><section class="center"><div class="canvas-wrap"><div id="stage"><div id="world"><div id="frames"></div><svg id="edges"></svg><svg id="ink"></svg><div id="nodes"></div><svg id="guides"></svg><svg id="source-leaders"><rect class="source-outline-probe" aria-hidden="true"/><g></g></svg><svg id="connection-preview" aria-hidden="true"><path vector-effect="non-scaling-stroke"/><circle id="connection-junction-preview" hidden/></svg><div id="connection-ghost" aria-hidden="true" hidden></div></div></div>
+ <main class="workspace"><section class="center"><div class="canvas-wrap"><div id="stage"><div id="world"><div id="frames"></div><svg id="edges"></svg><svg id="ink"></svg><div id="nodes"></div><svg id="guides"></svg><svg id="source-leaders"><rect class="source-outline-probe" aria-hidden="true"/><g></g></svg><svg id="source-grips" class="source-leader"></svg><svg id="connection-preview" aria-hidden="true"><path vector-effect="non-scaling-stroke"/><circle id="connection-junction-preview" hidden/></svg><div id="connection-ghost" aria-hidden="true" hidden></div></div></div>
  <div id="toolrail-area" class="toolrail-area"><div id="toolrail-panel" class="toolrail-panel">
   <div class="toolrail-controls">
    <button id="toolrail-grip" type="button" aria-label="Размещение ленты инструментов" aria-expanded="false" aria-controls="toolrail-placement-menu">${uiIcon('toolrailGrip')}</button>
@@ -6041,6 +6188,10 @@ function movementTargets(){
 function chainMovementActive(targets=movementTargets()){
  return targets.length?targets.every(n=>n.relativeLock):S.editModes.moveChain;
 }
+function toggleAnimations(enabled){
+ S.visibility.animations=enabled;dbPut('visibility-v074',S.visibility).catch(()=>{});
+ renderScene();renderDock();renderInspector();
+}
 function renderDock(){
  const d=$('#dock');if(!d)return;
  const reader=readerLayout();
@@ -6049,6 +6200,8 @@ function renderDock(){
  if(canvasMenu?.el.id==='view-overflow-menu')closeCanvasMenu();
  d.innerHTML=readerCommands+command('search-dialog','search','Поиск по схеме · Ctrl+F')+'<span class="command-separator"></span>'+editCommands+
   command('visibility-menu','visibility','Видимость · показать скрытое','',S.popover==='visibility'||S.showHidden?'is-active':'')+
+  ([page().nodes,page().edges,page().buses].some(items=>items.some(item=>item.animation))?
+    command('toggle-animations','animation',S.visibility.animations===false?'Включить анимации':'Отключить анимации','',S.visibility.animations===false?'':'is-active'):'')+
   (reader?'':command('layout-modes','settings','Раздвижение и уплотнение цепочек','',S.popover==='layout'?'is-active':''))+
   command('expand-all','expand','Раскрыть все цепочки')+command('collapse-all','collapse','Свернуть все цепочки')+'<span class="command-separator"></span>'+
   command('zoom-out','zoomOut','Уменьшить')+`<span class="zoom-label" id="zoom-label">${Math.round(S.view.z*100)}%</span>`+
@@ -6084,7 +6237,8 @@ function fitViewCommands(dock){
   const zoom=reserve([buttons.get('zoom-out'),buttons.get('zoom-in')]);
   if(zoom)reserve([label]);else label.hidden=true;
   reserve([buttons.get('fit')]);
-  for(const b of commands)if(!['fit','zoom-out','zoom-in'].includes(b.dataset.action))reserve([b]);
+  if(buttons.has('toggle-animations'))reserve([buttons.get('toggle-animations')]);
+  for(const b of commands)if(!['fit','zoom-out','zoom-in','toggle-animations'].includes(b.dataset.action))reserve([b]);
  }
  if(canvasMenu?.anchor===more&&commands.filter(b=>b.hidden).length!==previous)closeCanvasMenu();
 }
@@ -6108,7 +6262,7 @@ function openViewOverflow(more){
  });
  $('button',menu)?.focus({preventScroll:true});
 }
-function closePopover(){finishPipelineGap();S.popover=null;const el=$('#mode-popover');if(el){el.hidden=true;el.innerHTML='';}$$('#dock .is-active').forEach(el=>{if(el.dataset.action!=='toggle-chain-move'&&!(S.showHidden&&el.dataset.action==='visibility-menu'))el.classList.remove('is-active');});}
+function closePopover(){finishPipelineGap();S.popover=null;const el=$('#mode-popover');if(el){el.hidden=true;el.innerHTML='';}$$('#dock .is-active').forEach(el=>{if(!['toggle-chain-move','toggle-animations'].includes(el.dataset.action)&&!(S.showHidden&&el.dataset.action==='visibility-menu'))el.classList.remove('is-active');});}
 function openPopover(name){S.popover=S.popover===name?null:name;renderDock();if(!S.popover)closePopover();}
 function renderPopover(){if(S.popover==='visibility')return visibilityPopover();const el=$('#mode-popover');if(!el)return;el.hidden=false;el.className='mode-popover';const check=(id,title,checked,desc)=>`<label class="mode-option"><input type="checkbox" id="${id}" ${checked?'checked':''}><span><strong>${title}</strong>${desc?`<small>${desc}</small>`:''}</span></label>`;
  el.innerHTML=`<h3>${uiIcon('settings')}Размещение цепочек</h3>`+check('layout-space','Раздвигать цепочки',page().layoutOptions?.autoSpace!==false,'Раскрытая ветка освобождает место для своих блоков')+check('layout-compact','Убирать свободные промежутки',S.compact,'Координаты полного документа не перезаписываются')+`<p class="popover-note">Симметрия настраивается у гребёнки или условия. Для свободного размещения отключите раздвижение. Зафиксированные блоки не перемещаются автоматически.</p>`;
@@ -6343,6 +6497,7 @@ async function v4Action(a){
  if(a==='align-menu')return openModeSettings('construction');if(a==='layout-modes'){openPopover('layout');return;}
  if(a==='pages'){closePopover();return pagesDialog();}if(a==='search-dialog'){closePopover();return searchDialog();}
  if(a==='visibility-menu'){openPopover('visibility');return;}
+ if(a==='toggle-animations')return toggleAnimations(S.visibility.animations===false);
  if(a==='inspector-panels')return inspectorPanelsMenu($('[data-action=inspector-panels]'));
  if(a==='close-inspector-pane'){
   setInspectorPanelVisible(S.inspectorTab,false);
@@ -6985,24 +7140,21 @@ function projectFeatureSettings(revisions=false){
  const project=S.project;
  const pg=page(),settings=project.settings||{},recover=pg.nodes.filter(n=>C.importedRows(pg,n));
  modal('Настройки проекта',`${FileRevisions.panel()}<div class="project-options">
-  <section><strong>${uiIcon('text')} Текст схемы</strong>
-   <label class="field">Новые блоки, px<input type="number" id="project-block-font" min="8" max="96" value="${settings.blockFontSize||14}"></label>
+  <section>
+   <label class="project-size">Размер шрифта новых блоков, px<input type="number" id="project-block-font" min="8" max="96" value="${settings.blockFontSize||14}"></label>
    <label class="geometry-check"><input type="checkbox" id="project-font-existing">Обновить шрифт блоков на всех листах</label></section>
   <section>${collapseChoices()}</section>
-  <section><strong>${uiIcon('pages')} ${esc(pg.title)}</strong>
-   <label class="sheet-swatch">Цвет фона листа<input id="sheet-background" type="color" value="${esc(pg.background||'#f7f8fc')}"></label>
+  <section>
+   <label class="sheet-swatch"><span>Цвет фона листа «${esc(pg.title)}»</span><input id="sheet-background" type="color" value="${esc(pg.background||'#f7f8fc')}"></label>
    ${recover.length?`<label class="geometry-check"><input type="checkbox" id="recover-tables">Восстановить таблицы draw.io из кулис · ${recover.length}</label>`:''}</section>
-  <section><strong>${uiIcon('settings')} Работа с проектом</strong>
+  <section>
    ${Object.entries(workflowFeatures).map(([id,title])=>
     `<label class="geometry-check project-feature"><input type="checkbox" data-project-feature="${id}" ${featureEnabled(id)?'checked':''}><span>${title}</span></label>`
    ).join('')}</section>
-  <small>Pipeline Studio · версия ${RELEASE}</small></div>`,'<button id="apply-project-features" class="primary">Применить</button>',true);
+  <small>Параметры сохраняются в проекте · Studio ${RELEASE}</small></div>`,'<button id="apply-project-features" class="primary">Применить</button>',true);
  $('.project-switch').insertAdjacentHTML('beforeend',`<button id="terms-tab">Глоссарий</button><button id="acceptance-tab">Приёмка</button>`);
  $('#terms-tab').onclick=()=>settingsChild(()=>StudioTerms.edit(),$('#terms-tab'));
  $('#acceptance-tab').onclick=()=>settingsChild(StudioAcceptance.dialog,$('#acceptance-tab'));
- $('.project-options > small').insertAdjacentHTML('beforebegin',`<section class="project-shared"><strong>${uiIcon('settings')} Для всех проектов</strong><button class="settings-dictionaries" id="program-settings">${uiIcon('settings')}Настройки программы${uiIcon('chevronRight')}</button></section>`);
- StudioProofreading.settings($('#program-settings'));
- $('#program-settings').onclick=()=>settingsChild(interfaceSettings,$('#program-settings'));
  bindCollapseChoices($('.project-options'));
  FileRevisions.bind(revisions);
  const background=$('#sheet-background'),stage=$('#stage');
@@ -7511,13 +7663,16 @@ function nodeHTML(n,print=false,pg=page()){
  const tableSides=isTable&&!n.tableFolded;
  const handles=ports.map(p=>`<span ${p.rowId?'data-port-row="'+n.table.rowIds.indexOf(p.rowId)+'"':p.colId?'data-port-column="'+esc(p.colId)+'"':tableSides&&['left','right'].includes(p.side)?'data-whole-table="'+esc(p.side)+'"':''} role="button" tabindex="0" class="port ${portNearHandle(n,p)?'near-handle':''} ${p.occupied?'occupied':'free'} ${p.rowId?'row-port':''} ${S.pendingPort?.node===n.id&&C.samePort(n,S.pendingPort.port,p.id)?'pending':''}" data-port="${esc(p.id)}" data-owner="${esc(n.id)}" aria-label="${esc(portDescription(n,p))}" title="${esc(portDescription(n,p))} · ${p.occupied?'занят':'свободен'}" style="left:${p.x*n.w-portInset}px;top:${p.y*n.h-portInset}px">+</span>`).join('')+(!n.locked&&(!n.autoSize||n.table)?n.table?`<span class="resize" data-resize="${esc(n.id)}" title="Двойной щелчок — авторазмер таблицы"></span>`:nodeResizeHandles(n,nodeResizeSides):'');
  const attached=(S.visibility.icons||print?n.icons||[]:[]).map((ic,i)=>`<span class="icon-object ${picked&&!S.readOnly?'icon-editable':''} ${picked&&S.selectedIcon===i&&S.iconEdit?'icon-picked':''}" data-icon-index="${i}" data-icon-node="${esc(n.id)}" style="left:${ic.x??Math.max(0,n.w-(ic.w||36)-8)}px;top:${ic.y??Math.max(0,n.h-(ic.h||36)-8)}px;width:${ic.w||36}px;height:${ic.h||ic.w||36}px"><img draggable="false" class="attached-icon" src="${esc(iconSource(ic))}" alt="${esc(ic.glyph||ic.label||'Изображение')}" style="object-position:${['left','right'].includes(ic.imageAlign)?ic.imageAlign:'center'} ${['top','bottom'].includes(ic.imageVerticalAlign)?ic.imageVerticalAlign:'center'}" title="Перетащите иконку; размер — за нижний правый угол">${picked&&S.iconEdit&&!S.readOnly?'<span class="icon-size-grip" data-icon-resize="true"></span>':''}</span>`).join('');
- const badges=!print&&badgeIds.length?sourceBadgeHTML(n,badgeIds,sourcePosition):'';
+ const badges=!print&&badgeIds.length&&!Callouts.hideSources(pg,n)?sourceBadgeHTML(n,badgeIds,sourcePosition):'';
+ const callouts=print?'':Callouts.render(pg,n,badgeIds.length);
  const toggle=!print&&!n._ghost&&(n.collapsible||foldsTableBody(n))
   ?collapseButton(n,foldsTableBody(n)?S.folded.has(n.id):collapsed().has(n.id),n.hiddenCount):'';
  const corner=Math.min(18,n.w/4,n.h/4),outline=custom?blockOutline(definition?.outline||n.shape,n.fill||'#fff',n.stroke||'#9aa8bf'):isDiamond?`<svg class="diamond-shape" viewBox="0 0 100 100" preserveAspectRatio="none"><polygon points="50,1 99,50 50,99 1,50" fill="${esc(n.fill||'#fff')}" stroke="${esc(n.stroke||'#9aa8bf')}" stroke-width="1.3" vector-effect="non-scaling-stroke"/></svg>`:isComment?`<svg class="comment-shape" viewBox="0 0 ${n.w} ${n.h}" preserveAspectRatio="none" aria-hidden="true"><path d="M1 1H${n.w-corner}L${n.w-1} ${corner}V${n.h-1}H1Z" fill="${esc(n.fill||'#fff')}" stroke="${esc(n.stroke||'#9aa8bf')}" stroke-width="1.3" vector-effect="non-scaling-stroke"/><path d="M${n.w-corner} 1V${corner}H${n.w-1}" fill="none" stroke="${esc(n.stroke||'#9aa8bf')}" stroke-width="1.3" vector-effect="non-scaling-stroke"/></svg>`:'';
- const animated=!print&&!n._ghost&&n.animation==='pulse'?'node-animated':'';
+ const motion=!print&&!n._ghost&&S.visibility.animations!==false;
+ const glow=motion&&['neon','garland'].includes(n.animation);
+ const animated=glow?'node-lit'+(n.lightIcons!==false?' light-icons':''):motion&&n.animation==='pulse'?'node-animated':'';
  const sheet=!print&&!n._ghost&&targetSheet(n),sheetLink=sheet?sheetLinkButton(n,sheet):'';
- const h=n.h;return `<div class="node ${n.summaryRows?'table summary-table'+(n.table.summaryLayout?.links?' linked-rows':''):esc(n.type)} ${n.autoSize||n.fitContent?'content-fit':''} ${border?'styled-border':''} ${custom?'custom-block-shape':''} ${n.drawioText?'drawio-text':''} ${safe?'block-shape-with-inset':''} ${picked?'selected':''} ${badgeIds.length?'has-materials':''} ${sourcePosition?'has-floating-sources':''} ${['icons','compact'].includes(sourceBadgeMode(n))?'has-compact-sources':''} ${n.locked?'position-locked':''} ${n._ghost?'placement-node':''} ${n.anchorId?'anchored-image':''} ${animated}" data-node="${esc(n.id)}" style="${border}left:${n.x}px;top:${n.y}px;width:${n.w}px;height:${h}px;background:${custom||isDiamond?'transparent':esc(n.fill||'#fff')};border-color:${custom||isDiamond?'transparent':esc(n.stroke||'#9aa8bf')};font-size:${n.fontSize||13}px;color:${esc(n.color||'#18283f')}">${print?'':quickTableTools(n)}${outline}<div class="node-body" style="${bodyStyle}">${body}</div>${blockTextFields(n)}${attached}${badges}${handles}${toggle}${sheetLink}${print?'':rowToggleMarkup(n)}${nodeStateIcons(n,print)}${taskChip(n,print)}${blockNumberHTML(n,print)}</div>`;
+ const h=n.h;return `<div class="node ${n.summaryRows?'table summary-table'+(n.table.summaryLayout?.links?' linked-rows':''):esc(n.type)} ${n.autoSize||n.fitContent?'content-fit':''} ${border?'styled-border':''} ${custom?'custom-block-shape':''} ${n.drawioText?'drawio-text':''} ${safe?'block-shape-with-inset':''} ${picked?'selected':''} ${badgeIds.length?'has-materials':''} ${sourcePosition?'has-floating-sources':''} ${['icons','compact'].includes(sourceBadgeMode(n))?'has-compact-sources':''} ${n.locked?'position-locked':''} ${n._ghost?'placement-node':''} ${n.anchorId?'anchored-image':''} ${animated}" data-node="${esc(n.id)}" style="${border}left:${n.x}px;top:${n.y}px;width:${n.w}px;height:${h}px;background:${custom||isDiamond?'transparent':esc(n.fill||'#fff')};border-color:${custom||isDiamond?'transparent':esc(n.stroke||'#9aa8bf')};font-size:${n.fontSize||13}px;color:${esc(n.color||'#18283f')}">${print?'':quickTableTools(n)}${outline}${glow?BlockEffects.render(n):''}<div class="node-body" style="${bodyStyle}">${body}</div>${blockTextFields(n)}${attached}${badges}${handles}${toggle}${sheetLink}${callouts}${print?'':rowToggleMarkup(n)}${nodeStateIcons(n,print)}${taskChip(n,print)}${blockNumberHTML(n,print)}</div>`;
 }
 function segmentGrips(e,p){
  if(S.readOnly||e.proxy||p.bus||e.style==='straight')return '';
@@ -7546,7 +7701,7 @@ function v076RenderEdges(){
  S.bundle=bundle;
  const markers=lineMarkers('arrowhead');
  const draw=(p,selected=false,arrow=false,dashed=false,style='orthogonal',arrowStart=false,id='',color='',width=2,obj={})=>`<path ${id?`data-edge="${esc(id)}"`:''} style="stroke-width:${width}px;${color?'stroke:'+esc(color):''}" class="edge ${obj.canvasHidden?'canvas-hidden':''} ${selected?'selected':''} ${style==='wire'?'wire-edge':''}" d="${esc(p.d)}" ${lineAttributes({...obj,arrow,dashed,arrowStart},markers,!p.busOutgoing,!p.busIncoming)}/>`;
- const animate=route=>route.d?`<path class="edge-animation" aria-hidden="true" d="${esc(route.d)}"/>`:'';
+ const animate=route=>S.visibility.animations!==false&&route.d?`<path class="edge-animation" aria-hidden="true" d="${esc(route.d)}"/>`:'';
  const captions=edgeLabelLayer(page(),'canvas-edge');
  let paint='',hits='',grips='',labels='';
  for(const b of bundle.buses){
@@ -8980,11 +9135,11 @@ function canPreviewOffice(m){
 async function openOfficePreview(m,ctx,sizeKey,parent){
  const source=nativeSource(m),stamp=JSON.stringify(source);
  const dialog=materialPreviewDialog(m.title||m.filename,'<div id="office-preview-content"></div>',
-  `${parent?'<button type="button" id="office-preview-back">К материалам</button>':''}<button type="button" id="office-preview-retry" hidden>Повторить</button><button type="button" class="primary" data-material-action="external" data-material-id="${esc(m.id)}">${uiIcon('external')} Открыть оригинал</button>`,sizeKey);
+  `<button type="button" id="office-preview-back">К материалам</button><button type="button" id="office-preview-retry" hidden>Повторить</button><button type="button" class="primary" data-material-action="external" data-material-id="${esc(m.id)}">${uiIcon('external')} Открыть оригинал</button>`,sizeKey);
  dialog.classList.add('office-preview-dialog');
  const viewer=currentModal,content=$('#office-preview-content'),retry=$('#office-preview-retry');
  viewer.onDismiss=()=>restoreRegistry(parent);
- if(parent)$('#office-preview-back').onclick=dismissModal;
+ $('#office-preview-back').onclick=()=>parent?dismissModal():(closeModal(),registry());
  const current=()=>currentModal===viewer&&contextCurrent(ctx,true)&&findMaterial(m.id)===m&&JSON.stringify(nativeSource(m))===stamp;
  const load=async()=>{
   if(!current())return;
@@ -8997,8 +9152,9 @@ async function openOfficePreview(m,ctx,sizeKey,parent){
    if(result.error)throw Error(result.error);
    const url=new URL(result.fileURL);
    if(url.protocol!=='file:')throw Error('Не удалось открыть PDF для предпросмотра');
-   const frame=document.createElement('iframe');frame.title='Предпросмотр '+(m.title||m.filename);frame.src=url.href;
+   const frame=document.createElement('iframe');frame.title='Предпросмотр '+(m.title||m.filename);
    content.replaceChildren(frame);
+   StudioPdfPreview.mount(frame,url.href,sizeKey,source);
   }catch(error){
    if(!current())return;
    status.className='notice warn';status.textContent=error.message;
@@ -9229,7 +9385,7 @@ async function openMaterial(id,parent=registryReturn(),reference){
  }
  if(m.kind==='cell')return jumpToCell(m.target);
  if(m.kind==='page'||m.url?.startsWith('data:page/id,')){const pid=m.target?.pageId||m.url?.split(',')[1],index=S.project.pages.findIndex(p=>p.id===pid);if(index<0)return toast('Связанная страница отсутствует');if(currentModal||index!==S.pageIndex)rememberInspection();closeModal();closeFilePopover();visitSheet(index);return;}
- if(m.kind==='document'&&!m.previewPath&&!m.previewNativePath&&!m.previewURL&&!m.previewMaterial&&!m.previewAsset){
+ if(m.kind==='document'&&!DOC.pdfCopies?.has(m.id)&&!m.previewPath&&!m.previewNativePath&&!m.previewURL&&!m.previewMaterial&&!m.previewAsset){
   if(!canPreviewOffice(m))return materialExternal(id);
   await openOfficePreview(m,ctx,sizeKey,parent);
  }else{
@@ -9627,29 +9783,31 @@ function sourceLeaderPath(from,to,style){
  return style==='wire'?`${start} C${via} ${end}`:`${start} L${via} ${end}`;
 }
 function renderSourceLeaders(){
- const layer=$('#source-leaders > g');if(!layer)return;
+ const layer=$('#source-leaders > g'),grips=$('#source-grips');if(!layer||!grips)return;
  const view=S.view,z=view.z,stage=$('#stage'),box=stage.getBoundingClientRect(),focused=document.activeElement;
  if(sourceLeaderPick&&!contextCurrent(sourceLeaderPick.ctx,true))sourceLeaderPick=null;
  stage.classList.toggle('source-leader-picking',!!sourceLeaderPick);
  const nodes=new Map((S.display?.nodes||[]).filter(n=>C.materialBadgeAnchor(n)||sourceLeaderPick?.node.id===n.id).map(n=>[n.id,n]));
- if(!nodes.size){setSceneMarkup(layer,'');return;}
- const selected=selectedSourceLeader()?.id;
+ if(!nodes.size){setSceneMarkup(layer,'');setSceneMarkup(grips,'');return;}
+ const selected=selectedSourceLeader()?.id,handles=[];
+ grips.classList.toggle('is-picking',!!sourceLeaderPick);
  const svg=$$('.material-badges[data-source-owner]',$('#nodes')).map(badge=>{
   const id=badge.dataset.sourceOwner,node=nodes.get(id);if(!node)return '';
   const pick=sourceLeaderPick?.node.id===id?sourceLeaderPick:null,anchor=pick?.anchor||C.materialBadgeAnchor(node);
   const host=badge.closest('[data-node]');if(!anchor||!host)return '';
   const from=sourceLeaderPoint(host,anchor),to=closestBadgePoint(badge.getBoundingClientRect(),from);
   const x=a=>(a-box.left-view.x)/z,y=a=>(a-box.top-view.y)/z;
-  const grip=!S.readOnly&&!node.editLocked&&(pick||badge.contains(focused)||focused?.dataset?.sourceAnchor===id);
+  const grip=!S.readOnly&&!node.editLocked&&(pick||badge===focused||focused?.dataset?.sourceAnchor===id);
   const marked=grip&&!pick?`data-source-anchor="${esc(id)}" tabindex="0" role="button" aria-label="Переместить точку крепления источников"`:'';
+  if(grip)handles.push(`<circle cx="${x(from.x)}" cy="${y(from.y)}" r="${6/z}" ${marked}>${marked?'<title>Перетащите точку по контуру</title>':''}</circle>`);
   const d=sourceLeaderPath({x:x(from.x),y:y(from.y)},{x:x(to.x),y:y(to.y)},node.materialBadgeLineStyle);
   return `<g class="source-leader ${pick?'is-picking':''} ${id===selected?'is-selected':''}" data-source-leader="${esc(id)}">
    <path class="source-leader-line" d="${d}"/>${pick?'':`<path class="source-leader-hit" d="${d}" data-source-leader-hit="${esc(id)}" tabindex="0" role="button" aria-label="Выбрать линию источников"/>`}
-   <circle cx="${x(from.x)}" cy="${y(from.y)}" r="${(grip?6:2.4)/z}" ${marked}>${marked?'<title>Перетащите точку по контуру</title>':''}</circle></g>`;
+</g>`;
  }).join('');
  const keep=focused?.dataset?.sourceAnchor;
- setSceneMarkup(layer,svg);
- if(keep&&!focused.isConnected)$('[data-source-anchor="'+CSS.escape(keep)+'"]',layer)?.focus({preventScroll:true});
+ setSceneMarkup(layer,svg);setSceneMarkup(grips,handles.join(''));
+ if(keep&&!focused.isConnected)$('[data-source-anchor="'+CSS.escape(keep)+'"]',grips)?.focus({preventScroll:true});
 }
 function stopSourceLeader(){
  if(!sourceLeaderPick)return;
@@ -10552,6 +10710,7 @@ function visibilityPopover(){
    ${setting('sources','Плашки источников','registry')}
    ${setting('blockNumbers','Номера блоков','numberSign')}
    ${setting('icons','Иконки внутри блоков','image')}
+   ${setting('animations','Анимации блоков и связей','animation')}
   </section>
   <section class="view-section">
    ${setting('status','Значки состояния','statusDots')}
@@ -11713,9 +11872,8 @@ function renderInspectorTabs(panel,sel,count){
   panel.innerHTML='<p class="tip">Выберите блок или связь, чтобы настроить анимацию.</p>';
   return true;
  }
- const effect=sel.node.length?'pulse':'flow',caption=sel.node.length?'Пульсация':'Движение по линии';
  const locked=obj.editLocked||sel.edge.length&&page().buses.some(b=>b.id===obj.bus&&b.editLocked);
- panel.innerHTML=`<header class="property-header"><span class="property-emblem">${uiIcon('animation')}</span><div><strong>${esc(obj.title||obj.label||(sel.bus.length?'Гребёнка':'Связь'))}</strong></div></header><label class="field">Эффект<select id="element-animation" ${locked?'disabled':''}><option value="">Без анимации</option><option value="${effect}" ${obj.animation===effect?'selected':''}>${caption}</option></select></label>`;
+ panel.innerHTML=`<header class="property-header"><span class="property-emblem">${uiIcon('animation')}</span><div><strong>${esc(obj.title||obj.label||(sel.bus.length?'Гребёнка':'Связь'))}</strong></div></header>${BlockEffects.fields(obj,!sel.node.length,locked)}`;
  return true;
 }
 function identityField(name,id,kind){
@@ -11988,6 +12146,7 @@ function setBlockTitle(field){
 }
 document.addEventListener('focusout',e=>{if(e.target.matches?.('[data-block-title]'))setBlockTitle(e.target);});
 function onChange(e){const el=e.target,id=el.id;
+ if(id==='visibility-animations')return toggleAnimations(el.checked);
  if(el.hasAttribute?.('data-caption-paint')||id==='edge-label-fill-clear')return;
  if(el.matches?.(paintInputs)&&el.closest('#inspector'))return inspectorPaint(el,false);
  if(el.closest?.('#tool-options'))return;
@@ -12047,10 +12206,9 @@ function onChange(e){const el=e.target,id=el.id;
   const box=drawingBounds(obj.points);box[key]=key==='w'||key==='h'?Math.max(4,value):value;
   change(()=>obj.points=drawingCorners(box));return;
  }
- if(id==='element-animation'&&obj){
+ if(['element-animation','light-speed','light-icons','light-palette'].includes(id)&&obj){
   if(S.selectedEdge&&page().buses.some(b=>b.id===obj.bus&&b.editLocked))return;
-  const animation=selected()?'pulse':'flow';
-  if(!el.value||el.value===animation)change(()=>{if(el.value)obj.animation=el.value;else delete obj.animation;});
+  BlockEffects.set(obj,el,!selected());
   return;
  }
  if(id==='decision-label-style'&&selected()?.type==='decision'){
@@ -12296,6 +12454,7 @@ function fitObjectBorder(e){
 }
 
 function onDoubleClick(e){
+ if(e.target.closest('[data-callout]'))return;
  if(S.tool==='painter')return;
  if(e.target.closest('[data-crossing]'))return;
  if(!S.readOnly&&!S.space&&!S.pendingPort&&!S.placement&&!memberPick&&['select','marquee'].includes(S.tool)){
@@ -12360,6 +12519,7 @@ function readerCanvasGesture(e){
  return true;
 }
 function onPointerDown(e){
+ if(e.button===0&&!S.space&&e.target.closest('#nodes [data-callout]')){S.justDragged=false;return}
  if(S.tool==='painter'&&!S.readOnly&&e.button===0&&!S.space){
   e.preventDefault();paintTarget(e.target);return;
  }
@@ -13647,7 +13807,7 @@ function extendProperties(panel,n,edge,bus,drawing){
  const append=(key,html)=>panel.querySelector('[data-section$=":'+key+'"] .property-content')?.insertAdjacentHTML('beforeend',html);
  if(n)addCollapseChoices(panel,[n]);
  if(n&&!n.editLocked&&!n.junction&&!n.importPoint&&n.type!=='label'){
-  append('behavior',`<button data-edit-members>${uiIcon('group')} Сворачивание и перемещение…</button>
+  append('behavior',`${Callouts.settings(n)}<button data-edit-members>${uiIcon('group')} Сворачивание и перемещение…</button>
    <label class="field">Перемещать с блоком<select id="movement-scope">${optionList({none:'Только блок',neighbors:'Ближайшие блоки',chain:'Вперёд по цепочке',...(n.moveMembers?{manual:'Выбранные блоки'}:{})},n.relativeLock?n.moveMembers?'manual':n.movementScope==='neighbors'?'neighbors':'chain':'none')}</select></label>`);
   const editMembers=$('[data-edit-members]',panel);
   if(editMembers)editMembers.onclick=()=>blockMembersDialog(n);
@@ -13679,6 +13839,7 @@ function extendProperties(panel,n,edge,bus,drawing){
 }
 function inspectorChange(el){
  if(S.readOnly)return false;
+ if(el.id==='callout-mode'&&selected()&&!selected().editLocked){Callouts.choose(selected(),el.value);return true;}
  if(el.dataset.strokeSetting){setStrokeSetting(el);return true;}
  const n=selected(),drawing=page().drawings.find(d=>d.id===S.selectedDrawing);
  if(el.id==='drawing-form'&&drawing&&!drawing.editLocked&&Object.hasOwn(drawingForms,el.value)){

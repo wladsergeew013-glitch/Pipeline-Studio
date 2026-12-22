@@ -222,6 +222,13 @@ const StudioProofreading=(()=>{
  function watch(root,selector){
   let timer;
   const waves=root.id==='edges'?edgeWaves(root):null;
+  // Dots make otherwise invisible duplicate spaces readable at any canvas
+  // zoom. Keep them out of the editable text, clipboard and document model.
+  const gaps=root.id==='nodes'?document.createElement('div'):null;
+  if(gaps){
+   gaps.className='proof-spaces';gaps.setAttribute('aria-hidden','true');
+   root.after(gaps);
+  }
   // Selecting a block replaces its markup. Keep highlights on all the
   // untouched blocks, including the hundreds of cells in a large table.
   const surfaces=new Map(),dirty=new Set();
@@ -252,12 +259,27 @@ const StudioProofreading=(()=>{
     surfaces.set(el,marks);
    }
    if(waves)waves.draw(colors.map((_,k)=>Array.from(surfaces.values()).flatMap(m=>[...m[k]])));
-   if(root.id==='nodes')updateCount();
+   if(gaps){
+    const dots=[],origin=root.getBoundingClientRect(),z=S.view.z;
+    for(const marks of surfaces.values())for(const range of marks[1]){
+     const text=range.toString();
+     if(!/^ {2,}$/.test(text))continue;
+     for(const r of range.getClientRects()){
+      if(!r.width||!r.height)continue;
+      const dot=document.createElement('i');
+      const count=Math.min(text.length,Math.max(1,Math.round(r.width/(r.height*.24))));
+      dot.style.cssText='left:'+(r.left-origin.left)/z+'px;top:'+(r.top-origin.top)/z+'px;width:'+r.width/z+'px;height:'+r.height/z+'px;background-size:'+100/count+'% 100%';
+      dots.push(dot);
+     }
+    }
+    gaps.replaceChildren(...dots);
+    updateCount();
+   }
   }
   function schedule(records){
    if(records)invalidate(records);
    else for(const el of surfaces.keys())dirty.add(el); // Dictionary changed.
-   waves?.clear();clearTimeout(timer);timer=setTimeout(check,140);
+   waves?.clear();gaps?.replaceChildren();clearTimeout(timer);timer=setTimeout(check,140);
   }
   const observer=new MutationObserver(schedule);
   observer.observe(root,{childList:true,characterData:true,subtree:true});
@@ -268,7 +290,7 @@ const StudioProofreading=(()=>{
     const records=observer.takeRecords();
     if(timer||records.length){invalidate(records);check()}
    },
-   close(){clearTimeout(timer);observer.disconnect();waves?.close()}
+   close(){clearTimeout(timer);observer.disconnect();waves?.close();gaps?.remove()}
   };
  }
  function refresh(){for(const item of observers)item.schedule()}
@@ -278,6 +300,8 @@ const StudioProofreading=(()=>{
   if(root===activeRoot)return;
   for(const item of observers)item.close();
   observers=[];activeRoot=root;
+  stopHover?.();
+  stopHover=root?watchHover():null;
   for(const color of colors){
    if(root)CSS.highlights.set(color,new Highlight());
    else CSS.highlights.delete(color);
@@ -386,7 +410,7 @@ const StudioProofreading=(()=>{
   const fix=spelling&&action?edit.spellingChange(action):edit;
   return {word,spelling,category:categories[edit.kind],action,apply:action?correction(fix):null};
  }
- function wordAt(e){
+ function issueAt(e){
   if(!activeRoot)return;
   const owner=e.target.closest('.draft-input,.editable-cell,[data-node],text.edge-label');
   if(!owner)return;
@@ -394,9 +418,49 @@ const StudioProofreading=(()=>{
    if(!owner.contains(range.startContainer))continue;
    for(const r of range.getClientRects()){
     if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom+4)continue;
-    return proposal(range);
+    return {range,rect:r};
    }
   }
+ }
+ function wordAt(e){
+  const hit=issueAt(e);
+  if(hit)return proposal(hit.range);
+ }
+ let stopHover;
+ function watchHover(){
+  const controller=new AbortController(),opts={signal:controller.signal,capture:true};
+  let timer,hint,range;
+  function clear(){
+   clearTimeout(timer);hint?.remove();hint=range=null;
+  }
+  function hover(e){
+   if(e.buttons||canvasMenu||!e.target.closest?.('#nodes,#edges,.draft-input,.editable-cell'))return clear();
+   const hit=issueAt(e);
+   if(!hit)return clear();
+   if(range===hit.range)return;
+   clear();range=hit.range;
+   timer=setTimeout(()=>{
+    if(!range?.startContainer.isConnected||document.getElementById('term-hint'))return;
+    const item=proposal(range);
+    if(!item)return;
+    const gap=/^ {2,}$/.test(range.toString());
+    const title=gap?'Лишний пробел':item.category;
+    const detail=item.spelling?(item.action?'Возможно, «'+item.action+'»':'Слова нет в словаре'):item.action;
+    hint=document.createElement('aside');
+    hint.id='proof-hint';hint.setAttribute('role','tooltip');
+    hint.classList.toggle('is-spelling',item.spelling);
+    hint.innerHTML=uiIcon('spelling')+'<strong>'+esc(title)+'</strong><span>'+esc(detail)+'</span>'+
+     (item.apply?'<small>Правая кнопка мыши для исправления</small>':'');
+    document.body.append(hint);
+    const r=hit.rect;
+    hint.style.left=Math.max(6,Math.min(innerWidth-hint.offsetWidth-6,(r.left+r.right-hint.offsetWidth)/2))+'px';
+    hint.style.top=(r.bottom+hint.offsetHeight+12<innerHeight?r.bottom+8:Math.max(6,r.top-hint.offsetHeight-8))+'px';
+   },310);
+  }
+  document.addEventListener('pointermove',hover,opts);
+  for(const name of ['pointerdown','keydown','scroll','wheel','blur','resize'])window.addEventListener(name,clear,opts);
+  document.documentElement.addEventListener('pointerleave',clear,{signal:controller.signal});
+  return ()=>{clear();controller.abort()};
  }
  const dictionaryChoices=()=>contextCommand('Личный','person','data-proof-add="local"')+
   contextCommand('Общий','people','data-proof-add="shared"');
@@ -614,24 +678,34 @@ const StudioProofreading=(()=>{
  }
  function editWords({glossary=false,word=''}={}){
   const editable=!!(S.project&&!S.home&&!S.readOnly);
-  const content=modal('Словари',`<div class="dictionary-nav">
-   <button id="words-tab" aria-pressed="true">Правописание</button>
-   <button id="glossary-tab" aria-pressed="false" ${editable?'':'disabled title="Откройте проект для редактирования глоссария"'}>Глоссарий проекта</button></div>
+  if(glossary){
+   if(!editable)return;
+   const content=modal('Глоссарий проекта','<div id="glossary-panel"></div><div id="proof-message" role="status"></div>',
+    '<button id="proof-apply" class="primary">Применить</button>');
+   const editor=StudioTerms.setup($('#glossary-panel'),$('#proof-message'));
+   if(word)editor.choose(word);
+   const apply=()=>{if(editor.apply())closeModal()};
+   $('#proof-apply').onclick=apply;
+   guardDraftClose(content.parentElement,editor.dirty,apply);
+   return;
+  }
+  const content=modal('Словари русского языка',`
   <div id="words-panel"><div class="proof-lists">
    <section><label for="proof-local">Личный словарь</label>
-    <p>Ваши слова на этом устройстве. В выгрузку для Git они не попадут.</p>
-    <textarea id="proof-local" rows="10" spellcheck="false" placeholder="Например, фамилии"></textarea>
+    <p>Только на этом устройстве.</p>
+    <textarea id="proof-local" rows="7" spellcheck="false" placeholder="Например, фамилии"></textarea>
    </section>
    <section><label for="proof-shared">Общий словарь</label>
-    <p>Слова из сборки и ваши изменения. Для передачи в команду сохраните файл для Git.</p>
-    <textarea id="proof-shared" rows="10" spellcheck="false" placeholder="Термины команды"></textarea>
-    <div class="row wrap"><button id="proof-import">Добавить из TXT</button>
-    <button id="proof-export">Скачать для Git</button><input id="proof-file" type="file" accept=".txt" hidden></div>
-    <small>Файл в репозитории — app/static/ru-words.txt</small>
+    <p>Слова для всей команды.</p>
+    <textarea id="proof-shared" rows="7" spellcheck="false" placeholder="Термины команды"></textarea>
+    <div class="proof-actions"><button id="proof-import">${uiIcon('folder')}Импорт TXT</button>
+    <button id="proof-export" title="Выгрузить общий словарь в ru-words.txt">${uiIcon('download')}Скачать для Git</button><input id="proof-file" type="file" accept=".txt" hidden></div>
+
    </section>
-  </div><p class="proof-info">Каждую форму слова укажите отдельно. Регистр букв не важен. Чтобы убрать слово, удалите его из списка и нажмите «Применить».</p>
-  ${editable?'<button id="describe-word" disabled>Описать выделенное слово в глоссарии</button>':'<p class="proof-info">Глоссарий хранится в схеме. Чтобы добавить термин, откройте проект.</p>'}
-  </div><div id="glossary-panel" hidden></div>
+  </div>
+  ${editable?'<button id="describe-word" hidden>Описать в глоссарии проекта</button>':''}
+  <p class="proof-info">Указывайте каждую форму слова отдельно. Регистр букв значения не имеет.</p>
+  </div>
   <div id="proof-message" role="status"></div>`,'<button id="proof-apply" class="primary">Применить</button>');
   const dialog=content.parentElement,local=$('#proof-local'),global=$('#proof-shared'),msg=$('#proof-message');
   const initialLocal=local.value=list(personal),initialShared=global.value=list(shared);
@@ -641,21 +715,7 @@ const StudioProofreading=(()=>{
    if(bad)throw Error('Введите отдельные русские слова длиной до 64 букв. Проверьте «'+bad.slice(0,68)+'».');
    return wordMap(tokens);
   }
-  const glossaryPanel=$('#glossary-panel'),wordsPanel=$('#words-panel'),wordsTab=$('#words-tab'),glossaryTab=$('#glossary-tab');
-  const glossaryEditor=editable?StudioTerms.setup(glossaryPanel,msg):null;
   const dirtyWords=()=>local.value!==initialLocal||global.value!==initialShared;
-  function showGlossary(show,term){
-   wordsPanel.hidden=show;glossaryPanel.hidden=!show;
-   wordsTab.setAttribute('aria-pressed',String(!show));
-   glossaryTab.setAttribute('aria-pressed',String(show));
-   if(show){
-    const words=wordMap((local.value+' '+global.value).split(/\s+/));
-    $('#term-words').replaceChildren(...Array.from(words.values()).slice(0,1000).map(w=>new Option(w,w)));
-    if(term)glossaryEditor.choose(term);
-   }
-   content.scrollTop=0;
-  }
-  wordsTab.onclick=()=>showGlossary(false);glossaryTab.onclick=()=>showGlossary(true);
   if(editable){
    const describe=$('#describe-word');
    let picked='';
@@ -663,25 +723,23 @@ const StudioProofreading=(()=>{
     const f=e.target,from=f.selectionStart,to=f.selectionEnd;
     const value=(from===to?f.value.slice(0,from).match(/[а-яё]*$/i)[0]+f.value.slice(to).match(/^[а-яё]*/i)[0]:f.value.slice(from,to)).trim();
     picked=validWord(value)?value:'';
-    describe.disabled=!picked;
+    describe.hidden=!picked;
     describe.textContent=picked?'Описать «'+picked+'» в глоссарии':'Описать выделенное слово в глоссарии';
    };
    for(const f of [local,global])for(const event of ['click','select','keyup','input'])f.addEventListener(event,update);
-   describe.onclick=()=>showGlossary(true,picked);
+   describe.onclick=()=>settingsChild(()=>StudioTerms.edit(picked),describe);
   }
-  if(glossary&&editable)showGlossary(true,word);
   function apply(){
    let next,common;
    try{next=checked(local.value);common=checked(global.value)}
-   catch(e){showGlossary(false);msg.textContent=e.message;return}
-   if(glossaryEditor&&!glossaryEditor.apply()){showGlossary(true);return}
+   catch(e){msg.textContent=e.message;return}
    if(!dirtyWords())return closeModal();
    personal=next;shared=common;
    if(persist())closeModal();
    else msg.textContent='Изменения действуют до закрытия окна. Проверьте доступ к локальному хранилищу.';
   }
   $('#proof-apply').onclick=apply;
-  guardDraftClose(dialog,()=>dirtyWords()||glossaryEditor?.dirty(),apply);
+  guardDraftClose(dialog,dirtyWords,apply);
   $('#proof-export').onclick=()=>{
    try{
     const text=list(checked(global.value));
